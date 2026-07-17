@@ -9,6 +9,44 @@ if {[llength $argv] == 0} {
 }
 
 spawn -noecho {*}$argv
+
+if {[catch {exec /bin/stty -f $spawn_out(slave,name) -echo} stty_error]} {
+  puts stderr "Unable to disable PTY input echo"
+  exit 74
+}
+
+if {[info exists env(FABLE_PROMPT_FILE)] && $env(FABLE_PROMPT_FILE) ne ""} {
+  set prompt_file $env(FABLE_PROMPT_FILE)
+  if {![file isfile $prompt_file]} {
+    puts stderr "FABLE_PROMPT_FILE is not a regular file"
+    exit 66
+  }
+  set prompt_channel [open $prompt_file r]
+  fconfigure $prompt_channel -encoding utf-8 -translation binary
+  set prompt [read $prompt_channel]
+  close $prompt_channel
+  if {[catch {file delete -force -- $prompt_file} delete_error]} {
+    puts stderr "Unable to remove FABLE_PROMPT_FILE after reading"
+    exit 74
+  }
+
+  set timeout 60
+  expect {
+    -re {\r?\n\$} {}
+    eof {
+      puts stderr "Claude exited before the interactive prompt became ready"
+      catch wait result
+      exit 1
+    }
+    timeout {
+      puts stderr "Timed out waiting for the interactive Claude prompt"
+      exit 70
+    }
+  }
+  send -- "$prompt\r"
+  set timeout -1
+}
+
 interact
 catch wait result
 set exit_code [lindex $result 3]

@@ -3,10 +3,11 @@
 set -eu
 
 kit_dir=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-version="0.144.5"
-tag="rust-v0.144.5"
-commit="87db9bc18ba5bc82c1cb4e4381b44f693ee35623"
-toolchain="1.95.0"
+. "$kit_dir/release.env"
+version="$CODEX_VERSION"
+tag="$CODEX_TAG"
+commit="$CODEX_COMMIT"
+toolchain="$RUST_TOOLCHAIN"
 app=${CHATGPT_APP:-/Applications/ChatGPT.app}
 bundled="$app/Contents/Resources/codex"
 build_root=${BUILD_ROOT:-"$HOME/.cache/codex-fable-native/$version"}
@@ -38,17 +39,25 @@ if [ "$actual_commit" != "$commit" ]; then
     printf '%s\n' "Tag drift: expected $commit, got $actual_commit" >&2
     exit 1
 fi
-git -C "$source_dir" apply --check "$kit_dir/patches/codex-$version-native-fable.patch"
-git -C "$source_dir" apply "$kit_dir/patches/codex-$version-native-fable.patch"
+git -C "$source_dir" apply --check "$kit_dir/$PATCH_FILE"
+git -C "$source_dir" apply "$kit_dir/$PATCH_FILE"
+git -C "$source_dir" diff --check
 
-rustup toolchain install "$toolchain" --profile minimal
+rustup toolchain install "$toolchain" --profile minimal --component rustfmt
 cd "$source_dir/codex-rs"
 rustup run "$toolchain" cargo fmt --all -- --check
-RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test -p codex-core multi_agent_v2
-RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test -p codex-core tools::spec_plan::tests
-CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo build --release -p codex-cli --bin codex
+CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test --locked -p codex-sandboxing explicit_temp_root_denies_remove_platform_scratch_grants
+RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test --locked -p codex-core multi_agent_v2
+RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test --locked -p codex-core --lib native_fable
+RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test --locked -p codex-core tools::spec_plan::tests
+RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test --locked -p codex-core fable_collaboration
+RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test --locked -p codex-core --lib fable_native_control_values_never_reach_tool_processes
+RUST_MIN_STACK=33554432 CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo test --locked -p codex-core --test all native_fable_uses_separate_provider_without_history_and_keeps_generic_spawn_working
+CARGO_TARGET_DIR="$target_dir" rustup run "$toolchain" cargo build --locked --release -p codex-cli --bin codex
 /usr/bin/install -m 0755 "$target_dir/release/codex" "$artifact"
 
 "$artifact" --version
+test "$("$artifact" debug fable-native-attestation)" = \
+    "codex-fable-native protocol=$FABLE_PROTOCOL_VERSION codex=$version upstream=$commit"
 /usr/bin/shasum -a 256 "$artifact"
 printf '%s\n' "Built $artifact"

@@ -1,3 +1,5 @@
+import { validateSubscriptionStatus } from "../provider/auth-policy.mjs";
+
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 
@@ -9,14 +11,10 @@ try {
   process.exit(1);
 }
 
-if (
-  status.loggedIn !== true ||
-  status.authMethod !== "claude.ai" ||
-  status.apiProvider !== "firstParty" ||
-  status.subscriptionType !== "max" ||
-  status.apiKey
-) {
-  console.error("Requires the regular signed-in Claude Max account with no API key");
+try {
+  validateSubscriptionStatus(status);
+} catch (error) {
+  console.error(error.message);
   process.exit(1);
 }
 

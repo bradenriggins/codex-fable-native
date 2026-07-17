@@ -8,17 +8,23 @@ permissions:
   contents: read
 
 jobs:
-  static-and-patch:
+  provider-and-installer:
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
       - name: Check scripts and templates
         run: |
-          for file in scripts/*.sh scripts/runtime-guard.in; do
+          for file in scripts/build.sh scripts/install.sh scripts/verify.sh; do
+            test -x "$file" || {
+              echo "Documented entrypoint is not executable: $file" >&2
+              exit 1
+            }
+          done
+          for file in scripts/*.sh; do
             /bin/sh -n "$file"
           done
-          for file in provider/*.mjs scripts/*.mjs; do
+          for file in provider/*.mjs scripts/*.mjs tests/*.test.mjs tests/fixtures/*.mjs; do
             node --check "$file"
           done
           /usr/bin/expect -f provider/interactive-pty.exp -- /usr/bin/true
@@ -26,8 +32,60 @@ jobs:
             /usr/bin/plutil -lint "$file"
           done
 
-      - name: Verify pinned upstream patch
+      - name: Run provider and installer behavior tests
+        run: node --test tests/*.test.mjs
+
+  patched-codex:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: Apply exact upstream patch
         run: |
-          git clone --depth 1 --branch rust-v0.144.5 https://github.com/openai/codex.git upstream
-          test "$(git -C upstream rev-parse HEAD)" = "87db9bc18ba5bc82c1cb4e4381b44f693ee35623"
-          git -C upstream apply --check "$GITHUB_WORKSPACE/patches/codex-0.144.5-native-fable.patch"
+          . ./release.env
+          git clone --depth 1 --branch "$CODEX_TAG" https://github.com/openai/codex.git upstream
+          test "$(git -C upstream rev-parse HEAD)" = "$CODEX_COMMIT"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/$PATCH_FILE"
+          git -C upstream apply "$GITHUB_WORKSPACE/$PATCH_FILE"
+          git -C upstream diff --check
+
+      - name: Install pinned Rust toolchain
+        run: |
+          . ./release.env
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
+
+      - name: Compile and test patched Codex
+        run: |
+          . ./release.env
+          cd upstream/codex-rs
+          rustup run "$RUST_TOOLCHAIN" cargo fmt --all -- --check
+          rustup run "$RUST_TOOLCHAIN" cargo check --locked -p codex-core
+          rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-sandboxing explicit_temp_root_denies_remove_platform_scratch_grants
+          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core multi_agent_v2
+          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core --lib native_fable
+          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core tools::spec_plan::tests
+          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core fable_collaboration
+          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core --lib fable_native_control_values_never_reach_tool_processes
+          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core --test all native_fable_uses_separate_provider_without_history_and_keeps_generic_spawn_working
+          rustup run "$RUST_TOOLCHAIN" cargo build --locked --release -p codex-cli --bin codex
+          test "$(target/release/codex --version)" = "codex-cli $CODEX_VERSION"
+          test "$(target/release/codex debug fable-native-attestation)" = "codex-fable-native protocol=$FABLE_PROTOCOL_VERSION codex=$CODEX_VERSION upstream=$CODEX_COMMIT"
+          stock_config=$(mktemp -d)
+          trap 'rm -rf "$stock_config"' EXIT
+          cat > "$stock_config/config.toml" <<'EOF'
+          model = "gpt-5.6-sol"
+
+          [features]
+          multi_agent = false
+          enable_fanout = false
+
+          [features.multi_agent_v2]
+          enabled = false
+          hide_spawn_agent_metadata = false
+          EOF
+          stock_sha=$(shasum -a 256 "$stock_config/config.toml" | awk '{print $1}')
+          CODEX_HOME="$stock_config" target/release/codex features list \
+            -c 'model_providers.fable_subscription={ name = "Fable subscription bridge", base_url = "http://127.0.0.1:42117/v1", wire_api = "responses", requires_openai_auth = false, env_http_headers = { "X-Codex-Fable-Native-Token" = "CODEX_FABLE_NATIVE_TOKEN" } }' \
+            -c 'agents.fable={ description = "Fable", config_file = "/tmp/fable.toml", nickname_candidates = [ "Fable" ] }' \
+            >/dev/null
+          test "$(shasum -a 256 "$stock_config/config.toml" | awk '{print $1}')" = "$stock_sha"
