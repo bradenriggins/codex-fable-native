@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.local.codex.fable-native-runtime-env</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/launchctl</string>
+        <string>setenv</string>
+        <string>CODEX_CLI_PATH</string>
+        <string>@CODEX_HOME@/bin/codex-fable-runtime</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>@CODEX_HOME@/fable-native-provider/logs/runtime-env.log</string>
+    <key>StandardErrorPath</key>
+    <string>@CODEX_HOME@/fable-native-provider/logs/runtime-env.error.log</string>
+</dict>
+</plist>

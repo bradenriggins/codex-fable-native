@@ -1,0 +1,19 @@
+[features]
+multi_agent = true
+enable_fanout = true
+
+[features.multi_agent_v2]
+enabled = true
+max_concurrent_threads_per_session = 10
+hide_spawn_agent_metadata = true
+
+[model_providers.fable_subscription]
+name = "Fable subscription bridge"
+base_url = "http://127.0.0.1:42117/v1"
+wire_api = "responses"
+requires_openai_auth = false
+
+[agents.fable]
+description = "Fable 5 at max effort through the signed-in Claude Max binary; read-only and Codex-tool mediated."
+config_file = "./agents/fable.toml"
+nickname_candidates = [ "Fable" ]

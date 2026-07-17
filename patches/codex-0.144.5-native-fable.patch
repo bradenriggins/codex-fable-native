@@ -1,0 +1,741 @@
+diff --git a/codex-rs/core/src/tools/handlers/multi_agents_spec.rs b/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
+index 23ac4e0..086e387 100644
+--- a/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
++++ b/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
+@@ -112,6 +112,46 @@ pub fn create_spawn_agent_tool_v2(options: SpawnAgentToolOptions) -> ToolSpec {
+     })
+ }
+ 
++pub fn create_spawn_fable_tool() -> ToolSpec {
++    let properties = BTreeMap::from([
++        (
++            "task_name".to_string(),
++            JsonSchema::string(Some(
++                "Task name for the native Fable child. Use lowercase letters, digits, and underscores."
++                    .to_string(),
++            )),
++        ),
++        (
++            "assignment".to_string(),
++            JsonSchema::string(Some(
++                "Self-contained bounded assignment for Fable. This field is intentionally local plaintext so the signed-in Claude bridge can receive it."
++                    .to_string(),
++            )),
++        ),
++        (
++            "fork_turns".to_string(),
++            JsonSchema::string(Some(
++                "Optional number of parent turns to fork. Defaults to `none`; use `none` or a positive integer string."
++                    .to_string(),
++            )),
++        ),
++    ]);
++
++    ToolSpec::Function(ResponsesApiTool {
++        name: "spawn_fable".to_string(),
++        description: "Spawn Fable as a native Codex child thread through the local signed-in Claude Max bridge. Use only for a concrete, bounded task. Codex retains child provenance, tools, sandboxing, waiting, and interruption."
++            .to_string(),
++        strict: false,
++        defer_loading: None,
++        parameters: JsonSchema::object(
++            properties,
++            Some(vec!["task_name".to_string(), "assignment".to_string()]),
++            Some(false.into()),
++        ),
++        output_schema: Some(spawn_fable_output_schema()),
++    })
++}
++
+ pub fn create_send_input_tool_v1() -> ToolSpec {
+     let properties = BTreeMap::from([
+         (
+@@ -211,6 +251,38 @@ pub fn create_followup_task_tool() -> ToolSpec {
+     })
+ }
+ 
++pub fn create_followup_fable_tool() -> ToolSpec {
++    let properties = BTreeMap::from([
++        (
++            "target".to_string(),
++            JsonSchema::string(Some(
++                "Native Fable thread id returned by spawn_fable, or its live canonical task name. Use the thread id for restart-safe follow-up."
++                    .to_string(),
++            )),
++        ),
++        (
++            "assignment".to_string(),
++            JsonSchema::string(Some(
++                "Self-contained follow-up assignment for the existing Fable child.".to_string(),
++            )),
++        ),
++    ]);
++
++    ToolSpec::Function(ResponsesApiTool {
++        name: "followup_fable".to_string(),
++        description: "Send a bounded follow-up to an existing native Fable child and trigger another turn in the same durable Claude conversation."
++            .to_string(),
++        strict: false,
++        defer_loading: None,
++        parameters: JsonSchema::object(
++            properties,
++            Some(vec!["target".to_string(), "assignment".to_string()]),
++            Some(false.into()),
++        ),
++        output_schema: None,
++    })
++}
++
+ pub fn create_resume_agent_tool() -> ToolSpec {
+     let properties = BTreeMap::from([(
+         "id".to_string(),
+@@ -405,6 +477,24 @@ fn spawn_agent_output_schema_v2(hide_agent_metadata: bool) -> Value {
+     })
+ }
+ 
++fn spawn_fable_output_schema() -> Value {
++    json!({
++        "type": "object",
++        "properties": {
++            "task_name": {
++                "type": "string",
++                "description": "Canonical task name for the native Fable child."
++            },
++            "thread_id": {
++                "type": "string",
++                "description": "Durable native child thread id. Use this id for followup_fable after a controller restart."
++            }
++        },
++        "required": ["task_name", "thread_id"],
++        "additionalProperties": false
++    })
++}
++
+ fn send_input_output_schema() -> Value {
+     json!({
+         "type": "object",
+diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
+index d1446ec..2c7b228 100644
+--- a/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
++++ b/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
+@@ -26,10 +26,12 @@ use serde::Deserialize;
+ use serde::Serialize;
+ use serde_json::Value as JsonValue;
+ 
++pub(crate) use followup_task::FableHandler as FollowupFableHandler;
+ pub(crate) use followup_task::Handler as FollowupTaskHandler;
+ pub(crate) use interrupt_agent::Handler as InterruptAgentHandler;
+ pub(crate) use list_agents::Handler as ListAgentsHandler;
+ pub(crate) use send_message::Handler as SendMessageHandler;
++pub(crate) use spawn::FableHandler as SpawnFableHandler;
+ pub(crate) use spawn::Handler as SpawnAgentHandler;
+ pub(crate) use wait::Handler as WaitAgentHandler;
+ 
+@@ -55,8 +57,18 @@ pub(super) fn communication_from_tool_message(
+     author: AgentPath,
+     recipient: AgentPath,
+     message: String,
++    encrypted: bool,
+ ) -> InterAgentCommunication {
+-    InterAgentCommunication::new_encrypted(
++    if encrypted {
++        return InterAgentCommunication::new_encrypted(
++            author,
++            recipient,
++            Vec::new(),
++            message,
++            /*trigger_turn*/ true,
++        );
++    }
++    InterAgentCommunication::new(
+         author,
+         recipient,
+         Vec::new(),
+@@ -64,3 +76,38 @@ pub(super) fn communication_from_tool_message(
+         /*trigger_turn*/ true,
+     )
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::communication_from_tool_message;
++    use codex_protocol::AgentPath;
++
++    #[test]
++    fn requested_plaintext_communication_is_visible_to_the_local_provider() {
++        let communication = communication_from_tool_message(
++            AgentPath::root(),
++            AgentPath::try_from("/root/fable_review").expect("recipient"),
++            "bounded assignment".to_string(),
++            false,
++        );
++
++        assert_eq!(communication.content, "bounded assignment");
++        assert_eq!(communication.encrypted_content, None);
++    }
++
++    #[test]
++    fn ordinary_communication_remains_encrypted() {
++        let communication = communication_from_tool_message(
++            AgentPath::root(),
++            AgentPath::try_from("/root/reviewer").expect("recipient"),
++            "ordinary assignment".to_string(),
++            true,
++        );
++
++        assert!(communication.content.is_empty());
++        assert_eq!(
++            communication.encrypted_content.as_deref(),
++            Some("ordinary assignment")
++        );
++    }
++}
+diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs
+index bd4dafe..9b81f58 100644
+--- a/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs
++++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs
+@@ -2,11 +2,15 @@ use super::message_tool::FollowupTaskArgs;
+ use super::message_tool::MessageDeliveryMode;
+ use super::message_tool::handle_message_string_tool;
+ use super::*;
++use crate::tools::handlers::multi_agents_spec::create_followup_fable_tool;
+ use crate::tools::handlers::multi_agents_spec::create_followup_task_tool;
+ use codex_tools::ToolSpec;
++use serde::Deserialize;
+ 
+ pub(crate) struct Handler;
+ 
++pub(crate) struct FableHandler;
++
+ impl ToolExecutor<ToolInvocation> for Handler {
+     fn tool_name(&self) -> ToolName {
+         ToolName::plain("followup_task")
+@@ -33,12 +37,56 @@ impl Handler {
+             MessageDeliveryMode::TriggerTurn,
+             args.target,
+             args.message,
++            None,
++            true,
++            true,
+         )
+         .await
+         .map(boxed_tool_output)
+     }
+ }
+ 
++#[derive(Debug, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct FollowupFableArgs {
++    target: String,
++    assignment: String,
++}
++
++impl ToolExecutor<ToolInvocation> for FableHandler {
++    fn tool_name(&self) -> ToolName {
++        ToolName::plain("followup_fable")
++    }
++
++    fn spec(&self) -> ToolSpec {
++        create_followup_fable_tool()
++    }
++
++    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
++        Box::pin(async move {
++            let arguments = function_arguments(invocation.payload.clone())?;
++            let args: FollowupFableArgs = parse_arguments(&arguments)?;
++            handle_message_string_tool(
++                invocation,
++                MessageDeliveryMode::TriggerTurn,
++                args.target,
++                args.assignment,
++                Some("fable"),
++                false,
++                false,
++            )
++            .await
++            .map(boxed_tool_output)
++        })
++    }
++}
++
++impl CoreToolRuntime for FableHandler {
++    fn matches_kind(&self, payload: &ToolPayload) -> bool {
++        matches!(payload, ToolPayload::Function { .. })
++    }
++}
++
+ impl CoreToolRuntime for Handler {
+     fn matches_kind(&self, payload: &ToolPayload) -> bool {
+         matches!(payload, ToolPayload::Function { .. })
+diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
+index 62defe6..e4f17ff 100644
+--- a/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
++++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
+@@ -4,10 +4,15 @@
+ //! resulting `InterAgentCommunication` should wake the target immediately.
+ 
+ use super::*;
++use crate::agent::next_thread_spawn_depth;
++use crate::agent::role::apply_role_to_config;
+ use crate::agent_communication::AgentCommunicationContext;
+ use crate::agent_communication::AgentCommunicationKind;
++use crate::config::Config;
+ use crate::tools::context::FunctionToolOutput;
+ use codex_protocol::protocol::InterAgentCommunication;
++use codex_protocol::protocol::SessionSource;
++use codex_protocol::protocol::SubAgentSource;
+ 
+ #[derive(Clone, Copy, PartialEq, Eq)]
+ pub(crate) enum MessageDeliveryMode {
+@@ -62,6 +67,9 @@ pub(crate) async fn handle_message_string_tool(
+     mode: MessageDeliveryMode,
+     target: String,
+     message: String,
++    required_role: Option<&str>,
++    encrypted: bool,
++    inherit_parent_runtime_policy: bool,
+ ) -> Result<FunctionToolOutput, FunctionCallError> {
+     let message = message_content(message)?;
+     let ToolInvocation {
+@@ -71,11 +79,61 @@ pub(crate) async fn handle_message_string_tool(
+         ..
+     } = invocation;
+     let receiver_thread_id = resolve_agent_target(&session, &turn, &target).await?;
+-    let receiver_agent = session
++    let receiver_agent = match session
+         .services
+         .agent_control
+         .ensure_agent_known(receiver_thread_id)
+-        .map_err(|err| collab_agent_error(receiver_thread_id, err))?;
++    {
++        Ok(receiver_agent) => receiver_agent,
++        Err(_) if required_role == Some("fable") => {
++            let mut durable_resume_config = build_agent_resume_config(turn.as_ref())?;
++            apply_receiver_role_to_resume_config(&mut durable_resume_config, Some("fable")).await?;
++            if inherit_parent_runtime_policy {
++                apply_spawn_agent_runtime_overrides(&mut durable_resume_config, turn.as_ref())?;
++            }
++            let session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
++                parent_thread_id: session.thread_id,
++                depth: next_thread_spawn_depth(&turn.session_source),
++                agent_path: None,
++                agent_nickname: None,
++                agent_role: Some("fable".to_string()),
++            });
++            session
++                .services
++                .agent_control
++                .resume_agent_from_rollout(
++                    durable_resume_config,
++                    receiver_thread_id,
++                    session_source,
++                )
++                .await
++                .map_err(|resume_err| collab_agent_error(receiver_thread_id, resume_err))?;
++            let receiver_agent = session
++                .services
++                .agent_control
++                .ensure_agent_known(receiver_thread_id)
++                .map_err(|err| collab_agent_error(receiver_thread_id, err))?;
++            if receiver_agent.agent_role.as_deref() != Some("fable") {
++                let _ = session
++                    .services
++                    .agent_control
++                    .shutdown_live_agent(receiver_thread_id)
++                    .await;
++                return Err(FunctionCallError::RespondToModel(
++                    "target thread is not a native Fable child".to_string(),
++                ));
++            }
++            receiver_agent
++        }
++        Err(err) => return Err(collab_agent_error(receiver_thread_id, err)),
++    };
++    if let Some(required_role) = required_role
++        && receiver_agent.agent_role.as_deref() != Some(required_role)
++    {
++        return Err(FunctionCallError::RespondToModel(format!(
++            "target agent must use the `{required_role}` role"
++        )));
++    }
+     if mode == MessageDeliveryMode::TriggerTurn
+         && receiver_agent
+             .agent_path
+@@ -89,7 +147,17 @@ pub(crate) async fn handle_message_string_tool(
+     let receiver_agent_path = receiver_agent.agent_path.clone().ok_or_else(|| {
+         FunctionCallError::RespondToModel("target agent is missing an agent_path".to_string())
+     })?;
+-    let resume_config = build_agent_resume_config(turn.as_ref())?;
++    let mut resume_config = build_agent_resume_config(turn.as_ref())?;
++    if receiver_agent.agent_role.is_some() {
++        apply_receiver_role_to_resume_config(
++            &mut resume_config,
++            receiver_agent.agent_role.as_deref(),
++        )
++        .await?;
++        if inherit_parent_runtime_policy {
++            apply_spawn_agent_runtime_overrides(&mut resume_config, turn.as_ref())?;
++        }
++    }
+     session
+         .services
+         .agent_control
+@@ -101,7 +169,7 @@ pub(crate) async fn handle_message_string_tool(
+         .get_agent_path()
+         .unwrap_or_else(AgentPath::root);
+     let communication =
+-        communication_from_tool_message(author, receiver_agent_path.clone(), message);
++        communication_from_tool_message(author, receiver_agent_path.clone(), message, encrypted);
+     let kind = match mode {
+         MessageDeliveryMode::QueueOnly => AgentCommunicationKind::Message,
+         MessageDeliveryMode::TriggerTurn => AgentCommunicationKind::Followup,
+@@ -128,3 +196,56 @@ pub(crate) async fn handle_message_string_tool(
+ 
+     Ok(FunctionToolOutput::from_text(String::new(), Some(true)))
+ }
++
++async fn apply_receiver_role_to_resume_config(
++    config: &mut Config,
++    role_name: Option<&str>,
++) -> Result<(), FunctionCallError> {
++    let Some(role_name) = role_name else {
++        return Ok(());
++    };
++    apply_role_to_config(config, Some(role_name))
++        .await
++        .map_err(FunctionCallError::RespondToModel)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::apply_receiver_role_to_resume_config;
++    use crate::config::AgentRoleConfig;
++    use crate::config::ConfigBuilder;
++
++    #[tokio::test]
++    async fn receiver_role_is_reapplied_to_resume_config() {
++        let home = tempfile::TempDir::new().expect("create temp home");
++        let role_path = home.path().join("fable.toml");
++        tokio::fs::write(
++            &role_path,
++            "model = \"fable-model\"\ndeveloper_instructions = \"Fable role\"\n",
++        )
++        .await
++        .expect("write role config");
++        let mut config = ConfigBuilder::default()
++            .codex_home(home.path().to_path_buf())
++            .fallback_cwd(Some(home.path().to_path_buf()))
++            .build()
++            .await
++            .expect("build test config");
++        config.model = Some("parent-model".to_string());
++        config.agent_roles.insert(
++            "fable".to_string(),
++            AgentRoleConfig {
++                description: None,
++                config_file: Some(role_path),
++                nickname_candidates: None,
++            },
++        );
++
++        apply_receiver_role_to_resume_config(&mut config, Some("fable"))
++            .await
++            .expect("reapply receiver role");
++
++        assert_eq!(config.model.as_deref(), Some("fable-model"));
++        assert_eq!(config.developer_instructions.as_deref(), Some("Fable role"));
++    }
++}
+diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs
+index 717e3bc..e44ada8 100644
+--- a/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs
++++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs
+@@ -33,6 +33,9 @@ impl Handler {
+             MessageDeliveryMode::QueueOnly,
+             args.target,
+             args.message,
++            None,
++            true,
++            true,
+         )
+         .await
+         .map(boxed_tool_output)
+diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
+index 1c68849..2a19df4 100644
+--- a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
++++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
+@@ -8,6 +8,7 @@ use crate::agent_communication::AgentCommunicationContext;
+ use crate::agent_communication::AgentCommunicationKind;
+ use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
+ use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
++use crate::tools::handlers::multi_agents_spec::create_spawn_fable_tool;
+ use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
+ use codex_protocol::AgentPath;
+ use codex_tools::ToolSpec;
+@@ -17,6 +18,8 @@ pub(crate) struct Handler {
+     options: SpawnAgentToolOptions,
+ }
+ 
++pub(crate) struct FableHandler;
++
+ impl Handler {
+     pub(crate) fn new(options: SpawnAgentToolOptions) -> Self {
+         Self { options }
+@@ -33,22 +36,36 @@ impl ToolExecutor<ToolInvocation> for Handler {
+     }
+ 
+     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
+-        Box::pin(async move { handle_spawn_agent(invocation).await.map(boxed_tool_output) })
++        Box::pin(async move {
++            handle_spawn_agent(invocation, true, true)
++                .await
++                .map(boxed_tool_output)
++        })
+     }
+ }
+ 
+ async fn handle_spawn_agent(
+     invocation: ToolInvocation,
++    encrypted: bool,
++    inherit_parent_runtime_policy: bool,
++) -> Result<SpawnAgentResult, FunctionCallError> {
++    let arguments = function_arguments(invocation.payload.clone())?;
++    let args: SpawnAgentArgs = parse_arguments(&arguments)?;
++    handle_spawn_agent_with_args(invocation, args, encrypted, inherit_parent_runtime_policy).await
++}
++
++async fn handle_spawn_agent_with_args(
++    invocation: ToolInvocation,
++    args: SpawnAgentArgs,
++    encrypted: bool,
++    inherit_parent_runtime_policy: bool,
+ ) -> Result<SpawnAgentResult, FunctionCallError> {
+     let ToolInvocation {
+         session,
+         turn,
+-        payload,
+         call_id,
+         ..
+     } = invocation;
+-    let arguments = function_arguments(payload)?;
+-    let args: SpawnAgentArgs = parse_arguments(&arguments)?;
+     let fork_mode = args.fork_mode()?;
+     let role_name = args
+         .agent_type
+@@ -90,7 +107,9 @@ async fn handle_spawn_agent(
+         args.service_tier.as_deref(),
+     )
+     .await?;
+-    apply_spawn_agent_runtime_overrides(&mut config, turn.as_ref())?;
++    if inherit_parent_runtime_policy {
++        apply_spawn_agent_runtime_overrides(&mut config, turn.as_ref())?;
++    }
+ 
+     let spawn_source = thread_spawn_source(
+         session.thread_id,
+@@ -108,7 +127,8 @@ async fn handle_spawn_agent(
+         .session_source
+         .get_agent_path()
+         .unwrap_or_else(AgentPath::root);
+-    let communication = communication_from_tool_message(author, new_agent_path.clone(), message);
++    let communication =
++        communication_from_tool_message(author, new_agent_path.clone(), message, encrypted);
+     let context = AgentCommunicationContext::new(AgentCommunicationKind::Spawn, session.thread_id);
+     let spawned_agent = Box::pin(
+         session
+@@ -158,6 +178,13 @@ async fn handle_spawn_agent(
+     );
+     let task_name = String::from(new_agent_path);
+ 
++    if !encrypted {
++        return Ok(SpawnAgentResult::Fable {
++            task_name,
++            thread_id: new_thread_id.to_string(),
++        });
++    }
++
+     let hide_agent_metadata = turn.config.multi_agent_v2.hide_spawn_agent_metadata;
+     if hide_agent_metadata {
+         Ok(SpawnAgentResult::HiddenMetadata { task_name })
+@@ -175,6 +202,50 @@ impl CoreToolRuntime for Handler {
+     }
+ }
+ 
++#[derive(Debug, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct SpawnFableArgs {
++    assignment: String,
++    task_name: String,
++    fork_turns: Option<String>,
++}
++
++impl ToolExecutor<ToolInvocation> for FableHandler {
++    fn tool_name(&self) -> ToolName {
++        ToolName::plain("spawn_fable")
++    }
++
++    fn spec(&self) -> ToolSpec {
++        create_spawn_fable_tool()
++    }
++
++    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
++        Box::pin(async move {
++            let arguments = function_arguments(invocation.payload.clone())?;
++            let args: SpawnFableArgs = parse_arguments(&arguments)?;
++            let spawn_args = SpawnAgentArgs {
++                message: args.assignment,
++                task_name: args.task_name,
++                agent_type: Some("fable".to_string()),
++                model: None,
++                reasoning_effort: None,
++                service_tier: None,
++                fork_turns: Some(args.fork_turns.unwrap_or_else(|| "none".to_string())),
++                fork_context: None,
++            };
++            handle_spawn_agent_with_args(invocation, spawn_args, false, false)
++                .await
++                .map(boxed_tool_output)
++        })
++    }
++}
++
++impl CoreToolRuntime for FableHandler {
++    fn matches_kind(&self, payload: &ToolPayload) -> bool {
++        matches!(payload, ToolPayload::Function { .. })
++    }
++}
++
+ #[derive(Debug, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ struct SpawnAgentArgs {
+@@ -235,6 +306,10 @@ pub(crate) enum SpawnAgentResult {
+     HiddenMetadata {
+         task_name: String,
+     },
++    Fable {
++        task_name: String,
++        thread_id: String,
++    },
+ }
+ 
+ impl ToolOutput for SpawnAgentResult {
+diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
+index 9d9b762..932fe87 100644
+--- a/codex-rs/core/src/tools/spec_plan.rs
++++ b/codex-rs/core/src/tools/spec_plan.rs
+@@ -44,11 +44,13 @@ use crate::tools::handlers::multi_agents_common::MAX_WAIT_TIMEOUT_MS;
+ use crate::tools::handlers::multi_agents_common::MIN_WAIT_TIMEOUT_MS;
+ use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
+ use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
++use crate::tools::handlers::multi_agents_v2::FollowupFableHandler;
+ use crate::tools::handlers::multi_agents_v2::FollowupTaskHandler as FollowupTaskHandlerV2;
+ use crate::tools::handlers::multi_agents_v2::InterruptAgentHandler;
+ use crate::tools::handlers::multi_agents_v2::ListAgentsHandler as ListAgentsHandlerV2;
+ use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHandlerV2;
+ use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
++use crate::tools::handlers::multi_agents_v2::SpawnFableHandler;
+ use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandlerV2;
+ use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
+ use crate::tools::hosted_spec::WebSearchToolOptions;
+@@ -414,6 +416,11 @@ fn wait_agent_timeout_options(turn_context: &TurnContext) -> WaitAgentTimeoutOpt
+     }
+ }
+ 
++fn fable_native_tools_enabled(turn_context: &TurnContext) -> bool {
++    !turn_context.session_source.is_non_root_agent()
++        && turn_context.config.agent_roles.contains_key("fable")
++}
++
+ fn agent_type_description(
+     turn_context: &TurnContext,
+     default_agent_type_description: &str,
+@@ -796,6 +803,16 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, planned_tools: &mu
+                 multi_agent_v2_handler(FollowupTaskHandlerV2, tool_namespace),
+                 exposure,
+             ));
++            if fable_native_tools_enabled(turn_context) {
++                planned_tools.add_arc(override_tool_exposure(
++                    Arc::new(SpawnFableHandler),
++                    exposure,
++                ));
++                planned_tools.add_arc(override_tool_exposure(
++                    Arc::new(FollowupFableHandler),
++                    exposure,
++                ));
++            }
+             planned_tools.add_arc(override_tool_exposure(
+                 multi_agent_v2_handler(
+                     WaitAgentHandlerV2::new(context.wait_agent_timeouts),
+diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
+index 7fd4c69..ca467d6 100644
+--- a/codex-rs/core/src/tools/spec_plan_tests.rs
++++ b/codex-rs/core/src/tools/spec_plan_tests.rs
+@@ -30,6 +30,7 @@ use codex_tools::ToolSpec;
+ use pretty_assertions::assert_eq;
+ use serde_json::json;
+ 
++use crate::config::AgentRoleConfig;
+ use crate::config::CurrentTimeReminderConfig;
+ use crate::session::step_context::StepContext;
+ use crate::session::tests::make_session_and_context;
+@@ -1315,6 +1316,61 @@ async fn multi_agent_v2_message_schemas_are_encrypted() {
+     }
+ }
+ 
++#[tokio::test]
++async fn native_fable_tools_are_additive_plaintext_and_root_only() {
++    let configure_fable = |turn: &mut TurnContext| {
++        set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
++        update_config(turn, |config| {
++            config.agent_roles.insert(
++                "fable".to_string(),
++                AgentRoleConfig {
++                    description: Some("Native Fable".to_string()),
++                    config_file: None,
++                    nickname_candidates: None,
++                },
++            );
++        });
++    };
++    let root = probe(configure_fable).await;
++    root.assert_visible_contains(&["spawn_fable", "followup_fable"]);
++    for tool_name in ["spawn_fable", "followup_fable"] {
++        let ToolSpec::Function(tool) = root.visible_spec(tool_name) else {
++            panic!("expected top-level {tool_name}");
++        };
++        let properties = tool
++            .parameters
++            .properties
++            .as_ref()
++            .expect("object parameters");
++        assert!(properties.contains_key("assignment"));
++        assert!(!properties.contains_key("message"));
++        assert_ne!(
++            properties
++                .get("assignment")
++                .and_then(|schema| schema.encrypted),
++            Some(true)
++        );
++        if tool_name == "spawn_fable" {
++            let output_schema = tool
++                .output_schema
++                .as_ref()
++                .expect("spawn_fable output schema");
++            assert!(
++                output_schema.pointer("/properties/thread_id").is_some(),
++                "spawn_fable must return a durable child thread id"
++            );
++        }
++    }
++
++    let child = probe(|turn| {
++        configure_fable(turn);
++        turn.session_source =
++            SessionSource::SubAgent(SubAgentSource::Other("ordinary-child".to_string()));
++    })
++    .await;
++    child.assert_visible_lacks(&["spawn_fable", "followup_fable"]);
++}
++
+ #[tokio::test]
+ async fn tool_mode_selector_overrides_feature_flags() {
+     let direct = probe(|turn| {

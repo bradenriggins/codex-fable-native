@@ -1,0 +1,18 @@
+#!/usr/bin/expect -f
+
+log_user 1
+set timeout -1
+
+if {[llength $argv] == 0} {
+  puts stderr "usage: interactive-pty.exp command ?args...?"
+  exit 64
+}
+
+spawn -noecho {*}$argv
+interact
+catch wait result
+set exit_code [lindex $result 3]
+if {$exit_code eq ""} {
+  set exit_code 1
+}
+exit $exit_code

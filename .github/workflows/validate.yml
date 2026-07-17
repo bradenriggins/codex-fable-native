@@ -1,0 +1,33 @@
+name: Package validation
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-patch:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check scripts and templates
+        run: |
+          for file in scripts/*.sh scripts/runtime-guard.in; do
+            /bin/sh -n "$file"
+          done
+          for file in provider/*.mjs scripts/*.mjs; do
+            node --check "$file"
+          done
+          /usr/bin/expect -f provider/interactive-pty.exp -- /usr/bin/true
+          for file in launchd/*.plist.in; do
+            /usr/bin/plutil -lint "$file"
+          done
+
+      - name: Verify pinned upstream patch
+        run: |
+          git clone --depth 1 --branch rust-v0.144.5 https://github.com/openai/codex.git upstream
+          test "$(git -C upstream rev-parse HEAD)" = "87db9bc18ba5bc82c1cb4e4381b44f693ee35623"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/patches/codex-0.144.5-native-fable.patch"

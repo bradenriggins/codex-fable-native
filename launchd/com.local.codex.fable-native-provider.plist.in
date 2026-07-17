@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.local.codex.fable-native-provider</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@NODE_BINARY@</string>
+        <string>@CODEX_HOME@/fable-native-provider/provider/fable-responses-provider.mjs</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@HOME@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@HOME@</string>
+        <key>PATH</key>
+        <string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+        <key>PORT</key>
+        <string>42117</string>
+        <key>CLAUDE_BINARY</key>
+        <string>@CLAUDE_BINARY@</string>
+        <key>FABLE_PROVIDER_ROOT</key>
+        <string>@CODEX_HOME@/fable-native-provider</string>
+        <key>FABLE_PROVIDER_CWD</key>
+        <string>@HOME@</string>
+        <key>LOG_FILE</key>
+        <string>@CODEX_HOME@/fable-native-provider/logs/provider-requests.jsonl</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>@CODEX_HOME@/fable-native-provider/logs/launchd.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>@CODEX_HOME@/fable-native-provider/logs/launchd.stderr.log</string>
+</dict>
+</plist>
