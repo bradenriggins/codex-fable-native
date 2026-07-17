@@ -6,10 +6,7 @@
     <string>com.local.codex.fable-native-runtime-env</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/launchctl</string>
-        <string>setenv</string>
-        <string>CODEX_CLI_PATH</string>
-        <string>@CODEX_HOME@/bin/codex-fable-runtime</string>
+        <string>@CODEX_HOME@/fable-native-provider/bin/activate-runtime-env.sh</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

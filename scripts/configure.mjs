@@ -1,85 +1,143 @@
 import fs from "node:fs";
 import path from "node:path";
+import { inlineTableHasDirectKey, scanToml } from "./toml-structure.mjs";
 
-const configPath = process.argv[2];
-if (!configPath) {
+const requestedPath = process.argv[2];
+if (!requestedPath) {
   console.error("usage: configure.mjs /path/to/config.toml");
   process.exit(64);
 }
 
-let text = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : "";
-if (/^\s*\[agents\.default\]\s*$/m.test(text)) {
-  console.error("Refusing to install while [agents.default] exists; audit that override manually first");
-  process.exit(1);
+if (!fs.existsSync(requestedPath)) {
+  console.log("Base Codex config is absent; no changes made");
+  process.exit(0);
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const metadata = fs.lstatSync(requestedPath);
+const configPath = metadata.isSymbolicLink() ? fs.realpathSync(requestedPath) : requestedPath;
+const text = fs.readFileSync(configPath, "utf8");
+const structure = scanToml(text);
+
+const targets = [
+  {
+    path: ["model_providers", "fable_subscription"],
+    variants: [
+      new Map([
+        ["name", '"Fable subscription bridge"'],
+        ["base_url", '"http://127.0.0.1:42117/v1"'],
+        ["wire_api", '"responses"'],
+        ["requires_openai_auth", "false"],
+      ]),
+      new Map([
+        ["name", '"Fable subscription bridge"'],
+        ["base_url", '"http://127.0.0.1:42117/v1"'],
+        ["wire_api", '"responses"'],
+        ["requires_openai_auth", "false"],
+        ["env_http_headers", '{ "X-Codex-Fable-Native-Token" = "CODEX_FABLE_NATIVE_TOKEN" }'],
+      ]),
+    ],
+  },
+  {
+    path: ["agents", "fable"],
+    variants: [
+      new Map([
+        [
+          "description",
+          '"Fable 5 at max effort through the signed-in Claude Max binary; read-only and Codex-tool mediated."',
+        ],
+        ["config_file", '"./agents/fable.toml"'],
+        ["nickname_candidates", '[ "Fable" ]'],
+      ]),
+    ],
+  },
+];
+
+function startsWithPath(candidate, prefix) {
+  return prefix.every((segment, index) => candidate[index] === segment);
 }
 
-function upsertSection(source, name, entries) {
-  const lines = source.replace(/\n$/, "").split("\n");
-  if (lines.length === 1 && lines[0] === "") lines.length = 0;
-  const header = `[${name}]`;
-  const headerIndexes = lines
-    .map((line, index) => (line.trim() === header ? index : -1))
-    .filter((index) => index >= 0);
-  if (headerIndexes.length > 1) throw new Error(`duplicate ${header} sections`);
-  if (headerIndexes.length === 0) {
-    if (lines.length && lines.at(-1) !== "") lines.push("");
-    lines.push(header);
-    for (const [key, value] of entries) lines.push(`${key} = ${value}`);
-    return `${lines.join("\n")}\n`;
-  }
-
-  const start = headerIndexes[0];
-  let end = lines.findIndex((line, index) => index > start && /^\s*\[.+\]\s*$/.test(line));
-  if (end < 0) end = lines.length;
-  for (const [key, value] of entries) {
-    const keyPattern = new RegExp(`^\\s*${escapeRegExp(key)}\\s*=`);
-    const matches = [];
-    for (let index = start + 1; index < end; index += 1) {
-      if (keyPattern.test(lines[index])) matches.push(index);
+function fullAssignments() {
+  const assignments = structure.rootEntries.map((entry) => ({ entry, path: entry.path }));
+  for (const section of structure.sections) {
+    for (const entry of section.entries) {
+      assignments.push({ entry, path: [...section.path, ...entry.path] });
     }
-    if (matches.length > 1) throw new Error(`duplicate ${key} in ${header}`);
-    const replacement = `${key} = ${value}`;
-    if (matches.length === 1) {
-      lines[matches[0]] = replacement;
-    } else {
-      lines.splice(end, 0, replacement);
-      end += 1;
-    }
   }
-  return `${lines.join("\n")}\n`;
+  return assignments;
 }
 
-text = upsertSection(text, "features", [
-  ["multi_agent", "true"],
-  ["enable_fanout", "true"],
-]);
-text = upsertSection(text, "features.multi_agent_v2", [
-  ["enabled", "true"],
-  ["max_concurrent_threads_per_session", "10"],
-  ["hide_spawn_agent_metadata", "true"],
-]);
-text = upsertSection(text, "model_providers.fable_subscription", [
-  ["name", '"Fable subscription bridge"'],
-  ["base_url", '"http://127.0.0.1:42117/v1"'],
-  ["wire_api", '"responses"'],
-  ["requires_openai_auth", "false"],
-]);
-text = upsertSection(text, "agents.fable", [
-  ["description", '"Fable 5 at max effort through the signed-in Claude Max binary; read-only and Codex-tool mediated."'],
-  ["config_file", '"./agents/fable.toml"'],
-  ["nickname_candidates", '[ "Fable" ]'],
-]);
+const relevantSections = structure.sections.filter((section) =>
+  targets.some((target) => startsWithPath(section.path, target.path)),
+);
+const relevantAssignments = fullAssignments().filter(({ path: assignmentPath }) =>
+  targets.some((target) => startsWithPath(assignmentPath, target.path)),
+);
+const inlineParentCollision = fullAssignments().some(({ entry, path: assignmentPath }) =>
+  (assignmentPath.length === 1 && assignmentPath[0] === "agents" &&
+    entry.oneLine && inlineTableHasDirectKey(entry.value, "fable")) ||
+  (assignmentPath.length === 1 && assignmentPath[0] === "model_providers" &&
+    entry.oneLine && inlineTableHasDirectKey(entry.value, "fable_subscription")),
+);
 
-fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
-if (fs.existsSync(configPath)) {
-  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  fs.copyFileSync(configPath, `${configPath}.backup-${timestamp}`);
+if (relevantSections.length === 0 && relevantAssignments.length === 0 && !inlineParentCollision) {
+  console.log("Base Codex config has no persistent Fable overlay; no changes made");
+  process.exit(0);
 }
-const temporary = `${configPath}.${process.pid}.tmp`;
-fs.writeFileSync(temporary, text, { mode: 0o600 });
+
+function exactSection(target) {
+  const sections = structure.sections.filter(
+    (section) =>
+      section.path.length === target.path.length && startsWithPath(section.path, target.path),
+  );
+  if (sections.length !== 1 || sections[0].kind !== "table") return null;
+  const section = sections[0];
+  for (const entries of target.variants) {
+    if (section.entries.length !== entries.size) continue;
+    const observed = new Set();
+    let matches = true;
+    for (const entry of section.entries) {
+      if (
+        entry.path.length !== 1 ||
+        observed.has(entry.path[0]) ||
+        !entry.oneLine ||
+        entries.get(entry.path[0]) !== entry.value
+      ) {
+        matches = false;
+        break;
+      }
+      observed.add(entry.path[0]);
+    }
+    if (matches) return { section, entryCount: entries.size };
+  }
+  return null;
+}
+
+const legacySections = targets.map(exactSection);
+const exactAssignmentCount = legacySections.reduce(
+  (count, result) => count + (result?.entryCount || 0),
+  0,
+);
+if (
+  legacySections.some((section) => section === null) ||
+  inlineParentCollision ||
+  relevantSections.length !== targets.length ||
+  relevantAssignments.length !== exactAssignmentCount
+) {
+  throw new Error(
+    "unrecognized Fable configuration collision; remove or rename it manually before installing",
+  );
+}
+
+const removedLines = new Set();
+for (const section of legacySections) {
+  removedLines.add(section.section.start);
+  for (const entry of section.section.entries) removedLines.add(entry.line);
+}
+const migrated = structure.lines
+  .filter((_, index) => !removedLines.has(index))
+  .join("\n") + "\n";
+const mode = fs.statSync(configPath).mode & 0o777;
+const temporary = path.join(path.dirname(configPath), `.${path.basename(configPath)}.${process.pid}.tmp`);
+fs.writeFileSync(temporary, migrated, { mode });
 fs.renameSync(temporary, configPath);
-console.log(`Configured ${configPath}`);
+console.log("Migrated recognized legacy Fable sections; stock Codex settings were not changed");

@@ -27,11 +27,22 @@
         <string>@HOME@</string>
         <key>LOG_FILE</key>
         <string>@CODEX_HOME@/fable-native-provider/logs/provider-requests.jsonl</string>
+        <key>FABLE_NATIVE_TOKEN_FILE</key>
+        <string>@CODEX_HOME@/fable-native-provider/token</string>
+        <key>FABLE_NATIVE_INSTANCE_FILE</key>
+        <string>@CODEX_HOME@/fable-native-provider/instance-id</string>
+        <key>FABLE_EXPECTED_CLAUDE_VERSION</key>
+        <string>@CLAUDE_VERSION@</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
     <key>ProcessType</key>
     <string>Background</string>
     <key>StandardOutPath</key>
