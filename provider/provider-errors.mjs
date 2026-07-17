@@ -5,10 +5,26 @@ import path from "node:path";
 export const maximumCheckpoints = 100;
 export const maximumSources = 100;
 export const maximumLedgerItems = 1_000;
-export const maximumOperationItems = 256;
+export const maximumOperationItems = 4_096;
+export const defaultOperationReplayTtlMs = 24 * 60 * 60 * 1_000;
+export const defaultOperationTombstoneTtlMs = 7 * 24 * 60 * 60 * 1_000;
 const maximumOperationResponseItems = 10;
 export const defaultInspectLimit = 5;
 export const maximumInspectLimit = 5;
+export const maximumArtifactBodyBytes = 12 * 1_024;
+export const maximumArtifactDiffBytes = 48 * 1_024;
+export const maximumControlResponseBytes = 256 * 1_024;
+export const providerProtocolVersion = 2;
+export const providerProtocolCapabilities = Object.freeze({
+  inspect_pagination: true,
+  inspect_max_limit: maximumInspectLimit,
+  artifact_detail: true,
+  artifact_body_max_bytes: maximumArtifactBodyBytes,
+  artifact_diff_max_bytes: maximumArtifactDiffBytes,
+  control_response_max_bytes: maximumControlResponseBytes,
+  steering_acknowledgements: Object.freeze(["queued", "delivered", "read"]),
+  source_fresh_read: true,
+});
 export const defaultThreadRetentionMs = 30 * 24 * 60 * 60 * 1_000;
 export const stalledAfterMs = 120_000;
 export const activeLifecycleStatuses = new Set(["authenticating", "launching", "reasoning", "waiting_on_tool"]);
@@ -23,12 +39,13 @@ export const documentedLifecycleStatuses = new Set([
 ]);
 
 export class ControlError extends Error {
-  constructor(message, { code, status, retryable = false }) {
+  constructor(message, { code, status, retryable = false, evidence = null }) {
     super(message);
     this.name = this.constructor.name;
     this.code = code;
     this.status = status;
     this.retryable = retryable;
+    this.evidence = evidence;
   }
 }
 
@@ -44,15 +61,24 @@ export class ControlNotFoundError extends ControlError {
   }
 }
 
+export class ArtifactNotFoundError extends ControlError {
+  constructor(threadId, artifactId) {
+    super(`native Fable artifact ${artifactId} was not found for thread ${threadId}`, {
+      code: "artifact_not_found",
+      status: 404,
+    });
+  }
+}
+
 export class ControlConflictError extends ControlError {
-  constructor(message, code = "control_conflict") {
-    super(message, { code, status: 409 });
+  constructor(message, code = "control_conflict", evidence = null) {
+    super(message, { code, status: 409, evidence });
   }
 }
 
 export class ControlCapacityError extends ControlError {
-  constructor(message, code) {
-    super(message, { code, status: 507 });
+  constructor(message, code, { retryable = false, evidence = null } = {}) {
+    super(message, { code, status: 507, retryable, evidence });
   }
 }
 
@@ -346,10 +372,23 @@ export function validateState(value, threadId) {
   if (value.artifacts.some((item) => (
     typeof item.artifact_id !== "string" || !["inline_comment", "patch"].includes(item.kind) || typeof item.body !== "string"
   ))) throw new ControlStateError("artifact entries have invalid shapes");
-  if (value.operations.some((item) => (
-    typeof item.kind !== "string" || !/^[a-f0-9]{64}$/.test(item.payload_sha256) || !("result" in item)
-  ))) throw new ControlStateError("operation entries have invalid shapes");
-  if (value.operations.length > maximumOperationItems) value.operations = value.operations.slice(-maximumOperationItems);
+  if (value.operations.some((item) => {
+    const commonInvalid = typeof item.kind !== "string"
+      || !/^[a-f0-9]{64}$/.test(item.payload_sha256)
+      || typeof item.applied_at !== "string"
+      || !Number.isFinite(Date.parse(item.applied_at));
+    if (commonInvalid) return true;
+    if (item.status === undefined || item.status === "active") return !("result" in item);
+    return item.status !== "expired"
+      || "result" in item
+      || typeof item.expired_at !== "string"
+      || !Number.isFinite(Date.parse(item.expired_at))
+      || typeof item.forget_after !== "string"
+      || !Number.isFinite(Date.parse(item.forget_after));
+  })) throw new ControlStateError("operation entries have invalid shapes");
+  if (value.operations.length > maximumOperationItems) {
+    throw new ControlStateError(`operations exceeds the durable ${maximumOperationItems}-item capacity`);
+  }
   const findingIds = new Set(value.findings.map((item) => item.finding_id));
   if (value.dispositions.some((item) => !findingIds.has(item.finding_id))) {
     throw new ControlStateError("dispositions reference unknown findings");
@@ -421,6 +460,12 @@ export class InputTooLargeError extends ProviderError {
 export class CompatibilityError extends ProviderError {
   constructor(message) {
     super(message, { code: "compatibility_mismatch", status: 503 });
+  }
+}
+
+export class WorkspaceAttestationError extends ProviderError {
+  constructor(message) {
+    super(message, { code: "workspace_attestation_failed", status: 403 });
   }
 }
 

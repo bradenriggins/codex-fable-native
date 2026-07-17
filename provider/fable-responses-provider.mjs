@@ -14,13 +14,16 @@ import {
   BridgeAbortError,
   ContextExhaustedError,
   ContinuityLostError,
-  InputTooLargeError,
   ModelDriftError,
   ProviderError,
   ProviderTimeoutError,
   RateLimitedError,
+  providerProtocolCapabilities,
+  providerProtocolVersion,
 } from "./provider-errors.mjs";
 import { createResponsesWire } from "./responses-wire.mjs";
+import { canonicalRequestDigest, createResponseReplay } from "./response-replay.mjs";
+import { createHttpBoundary, responseReplayIdentity } from "./http-boundary.mjs";
 import { createProviderStorage, readRequiredPrivateValue, RequestCapacity } from "./request-capacity.mjs";
 import { createThreadLaneState } from "./thread-lane-state.mjs";
 import { createTranscriptReader } from "./transcript-reader.mjs";
@@ -33,6 +36,7 @@ const logFile = process.env.LOG_FILE || path.join(providerRoot, "logs", "provide
 const runRoot = path.join(providerRoot, "runs");
 const stateRoot = path.join(providerRoot, "state");
 const stateFile = path.join(stateRoot, "threads.json");
+const responseReplayFile = path.join(stateRoot, "responses.json");
 const controlRoot = path.join(providerRoot, "control");
 const ptyRunner = path.join(moduleDirectory, "interactive-pty.exp");
 const claudeBinary = process.env.CLAUDE_BINARY || path.join(os.homedir(), ".local", "bin", "claude");
@@ -57,6 +61,14 @@ const maximumTerminalLogBytes = Number(process.env.FABLE_MAX_TERMINAL_LOG_BYTES 
 const maximumProviderLogBytes = Number(process.env.FABLE_MAX_PROVIDER_LOG_BYTES || String(5 * 1024 * 1024));
 const maximumRetainedRuns = Number(process.env.FABLE_MAX_RETAINED_RUNS || "200");
 const runRetentionMs = Number(process.env.FABLE_RUN_RETENTION_MS || String(7 * 24 * 60 * 60 * 1000));
+const responseReplayTtlMs = Number(process.env.FABLE_RESPONSE_REPLAY_TTL_MS || String(24 * 60 * 60 * 1000));
+const responseReplayTombstoneTtlMs = Number(
+  process.env.FABLE_RESPONSE_REPLAY_TOMBSTONE_TTL_MS || String(30 * 24 * 60 * 60 * 1000),
+);
+const maximumReplayEntries = Number(process.env.FABLE_RESPONSE_REPLAY_MAX_ENTRIES || "1024");
+const maximumReplayTombstones = Number(process.env.FABLE_RESPONSE_REPLAY_MAX_TOMBSTONES || "8192");
+const maximumReplayEntryBytes = Number(process.env.FABLE_RESPONSE_REPLAY_MAX_ENTRY_BYTES || String(1024 * 1024));
+const maximumReplayFileBytes = Number(process.env.FABLE_RESPONSE_REPLAY_MAX_FILE_BYTES || String(32 * 1024 * 1024));
 const allowedToolNames = new Set([
   "exec_command",
   "write_stdin",
@@ -67,7 +79,7 @@ const allowedToolNames = new Set([
   "fable_propose_artifact",
 ]);
 const {
-  codexWorkingDirectory,
+  attestedBridgeMetadata,
   compactTools,
   extractEnvelope,
   requestPrompt,
@@ -79,7 +91,7 @@ const { waitForTranscriptResult } = createTranscriptReader({
   resolvedModel,
   timeoutMs,
 });
-const { modelList, responsePayload, sendJson, sendStream } = createResponsesWire(providerModel);
+const { modelList, responsePayload, sendControlJson, sendJson, sendStream } = createResponsesWire(providerModel);
 
 for (const directory of [path.dirname(logFile), runRoot, stateRoot, controlRoot]) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -87,13 +99,22 @@ for (const directory of [path.dirname(logFile), runRoot, stateRoot, controlRoot]
 
 const providerToken = readRequiredPrivateValue(tokenFile, "provider token");
 const providerInstanceId = readRequiredPrivateValue(instanceFile, "provider instance id");
+const { readJsonBody, requestAuthorized } = createHttpBoundary({ providerToken, maximumRequestBytes });
 const collaborationState = new CollaborationState(controlRoot);
+const responseReplay = createResponseReplay({
+  stateFile: responseReplayFile,
+  replayTtlMs: responseReplayTtlMs,
+  tombstoneTtlMs: responseReplayTombstoneTtlMs,
+  maximumCompletedEntries: maximumReplayEntries,
+  maximumTombstones: maximumReplayTombstones,
+  maximumEntryBytes: maximumReplayEntryBytes,
+  maximumFileBytes: maximumReplayFileBytes,
+});
 const {
   committedInput,
   conversationCursor,
   lanes: threadState,
   save: saveThreadState,
-  threadKey,
 } = createThreadLaneState(stateFile);
 if (collaborationState.reconciledThreadIds.some((threadId) => Object.hasOwn(threadState, threadId))) {
   for (const threadId of collaborationState.reconciledThreadIds) delete threadState[threadId];
@@ -110,12 +131,6 @@ const activeControllers = new Set();
 const activeChildren = new Map();
 const childTerminations = new WeakMap();
 let shuttingDown = false;
-
-function isPlainObject(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 
 const { pruneRunEvidence, scrubStalePromptFiles, writeLog } = createProviderStorage({
   logFile,
@@ -151,16 +166,15 @@ async function terminateChild(child, exited) {
   return termination;
 }
 
-async function runFablePty(body, auth, lane, signal) {
+async function runFablePty(body, auth, lane, signal, workingDirectory) {
   const requestId = crypto.randomUUID();
   const runId = `fable-${Date.now()}-${requestId.slice(0, 8)}`;
   const runDir = path.join(runRoot, runId);
-  const prompt = requestPrompt(body, requestId, lane.inputStart, lane.pendingDispositions);
+  const prompt = requestPrompt(body, requestId, lane.inputStart, lane.pendingDispositions, workingDirectory);
   const promptFile = path.join(runDir, "prompt.txt");
   const terminalLog = path.join(runDir, "terminal.log");
   const manifestFile = path.join(runDir, "manifest.json");
   const allowedTools = new Set(compactTools(body).map((tool) => tool.name));
-  const workingDirectory = codexWorkingDirectory(body);
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(promptFile, prompt, { mode: 0o600 });
   fs.writeFileSync(terminalLog, "", { mode: 0o600 });
@@ -340,8 +354,8 @@ async function awaitThreadRegistration(threadId, signal) {
   }
 }
 
-async function bridgeToFable(body, signal) {
-  const key = threadKey(body);
+async function bridgeToFable(body, signal, attestation) {
+  const key = attestation.threadId;
   await awaitThreadRegistration(key, signal);
   if (signal?.aborted) {
     throw new BridgeAbortError("The queued native Fable request was interrupted before execution", {
@@ -409,7 +423,7 @@ async function bridgeToFable(body, signal) {
         pendingDispositions,
       };
   try {
-    const result = await runFablePty(body, auth, lane, signal);
+    const result = await runFablePty(body, auth, lane, signal, attestation.workingDirectory);
     if (observedSteering.length) {
       await collaborationState.reconcileObservedSteering(
         key,
@@ -470,42 +484,6 @@ async function bridgeToFable(body, signal) {
   }
 }
 
-function tokenMatches(candidate) {
-  if (typeof candidate !== "string") return false;
-  const left = Buffer.from(candidate);
-  const right = Buffer.from(providerToken);
-  return left.length === right.length && crypto.timingSafeEqual(left, right);
-}
-
-function requestAuthorized(req) {
-  const host = req.headers.host || "";
-  const origin = req.headers.origin;
-  if (!/^127\.0\.0\.1(?::\d+)?$/.test(host) && !/^localhost(?::\d+)?$/.test(host)) return false;
-  if (origin && origin !== "null") return false;
-  return tokenMatches(req.headers["x-codex-fable-native-token"]);
-}
-
-async function readJsonBody(req, limit = maximumRequestBytes) {
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of req) {
-    length += chunk.length;
-    if (length > limit) throw new InputTooLargeError(`Request body exceeds ${limit} bytes`);
-    chunks.push(chunk);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  try {
-    const body = JSON.parse(raw);
-    if (!isPlainObject(body)) {
-      throw new ProviderError("request body must be a JSON object", { code: "invalid_request_shape", status: 400 });
-    }
-    return { body, raw };
-  } catch (error) {
-    if (error instanceof ProviderError) throw error;
-    throw new ProviderError(`invalid JSON: ${error}`, { code: "invalid_json", status: 400 });
-  }
-}
-
 function serializeResponseLane(key, operation) {
   const previous = requestLanes.get(key) || Promise.resolve();
   const current = previous.catch(() => {}).then(operation);
@@ -535,6 +513,7 @@ function typedError(error) {
       retryable: error.retryable,
       phase: "provider_failed",
       message: error.message,
+      evidence: error.evidence,
     };
   }
   const message = error?.message || String(error);
@@ -554,9 +533,16 @@ function typedError(error) {
 }
 
 async function handleControlRequest(req, res, requestUrl) {
+  const artifactMatch = requestUrl.pathname.match(
+    /^\/control\/threads\/([A-Za-z0-9._-]{1,128})\/artifacts\/([A-Za-z0-9._-]{1,128})$/,
+  );
+  if (req.method === "GET" && artifactMatch) {
+    sendControlJson(res, 200, await collaborationState.artifact(artifactMatch[1], artifactMatch[2]));
+    return true;
+  }
   const inspectMatch = requestUrl.pathname.match(/^\/control\/threads\/([A-Za-z0-9._-]{1,128})$/);
   if (req.method === "GET" && inspectMatch) {
-    sendJson(res, 200, await collaborationState.inspect(inspectMatch[1], {
+    sendControlJson(res, 200, await collaborationState.inspect(inspectMatch[1], {
       cursor: requestUrl.searchParams.get("cursor") ?? 0,
       limit: requestUrl.searchParams.get("limit") ?? 5,
     }));
@@ -600,7 +586,7 @@ async function handleControlRequest(req, res, requestUrl) {
     default:
       return false;
   }
-  sendJson(res, 200, result);
+  sendControlJson(res, 200, result);
   return true;
 }
 
@@ -624,7 +610,8 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, {
         ok: true,
         provider: providerModel,
-        protocol_version: 1,
+        protocol_version: providerProtocolVersion,
+        capabilities: providerProtocolCapabilities,
         instance_id: providerInstanceId,
         model: resolvedModel,
         effort,
@@ -650,7 +637,10 @@ const server = http.createServer(async (req, res) => {
       throw new ProviderError(`unsupported model ${JSON.stringify(body?.model)}`, { code: "unsupported_model", status: 400 });
     }
 
-    key = threadKey(body);
+    const attestation = attestedBridgeMetadata(body);
+    key = attestation.threadId;
+    const requestSha256 = canonicalRequestDigest(body);
+    const replayIdentity = responseReplayIdentity(body, attestation, requestSha256);
     writeLog({
       event: "request",
       method: req.method,
@@ -664,63 +654,80 @@ const server = http.createServer(async (req, res) => {
       bodySha256: crypto.createHash("sha256").update(raw).digest("hex"),
     });
 
-    const releaseRequestCapacity = requestCapacity.reserve(key);
-    const controller = new AbortController();
-    activeControllers.add(controller);
+    const consumerController = new AbortController();
+    activeControllers.add(consumerController);
+    let replayResult;
     let finished = false;
     const abort = () => {
-      if (!finished) controller.abort();
+      if (!finished) {
+        consumerController.abort(new BridgeAbortError("The native Fable response consumer disconnected", {
+          invalidateLane: false,
+          preserveProviderState: true,
+        }));
+      }
     };
     req.once("aborted", abort);
     res.once("close", abort);
     try {
-      const bridge = await serializeResponseLane(key, async () => {
-        if (controller.signal.aborted) {
-          throw new BridgeAbortError("The queued native Fable request was interrupted before execution", {
-            invalidateLane: false,
-            preserveProviderState: true,
-          });
-        }
-        if (activeRequests >= maximumConcurrentRequests) {
-          throw new ProviderError("Fable provider concurrency limit reached", {
-            code: "provider_busy",
-            status: 503,
-            retryable: true,
-          });
-        }
-        activeRequests += 1;
+      replayResult = await responseReplay.execute(replayIdentity, requestSha256, async (producerSignal) => {
+        const releaseRequestCapacity = requestCapacity.reserve(key);
         try {
-          return await bridgeToFable(body, controller.signal);
+          const bridge = await serializeResponseLane(key, async () => {
+            if (producerSignal.aborted) {
+              throw new BridgeAbortError("The queued native Fable request was interrupted before execution", {
+                invalidateLane: false,
+                preserveProviderState: true,
+              });
+            }
+            if (activeRequests >= maximumConcurrentRequests) {
+              throw new ProviderError("Fable provider concurrency limit reached", {
+                code: "provider_busy",
+                status: 503,
+                retryable: true,
+              });
+            }
+            activeRequests += 1;
+            try {
+              return await bridgeToFable(body, producerSignal, attestation);
+            } finally {
+              activeRequests -= 1;
+            }
+          });
+          const payload = responsePayload(body, bridge.envelope, bridge.tokenUsage);
+          writeLog({
+            event: "completed",
+            codexThreadId: bridge.threadId,
+            claudeSessionId: bridge.sessionId,
+            reusedSession: bridge.reusedSession,
+            continuity: bridge.continuity,
+            requestId: bridge.requestId,
+            runDir: bridge.runDir,
+            terminalLog: bridge.terminalLog,
+            transcript: bridge.transcript,
+            resolvedModels: bridge.models,
+            authMethod: bridge.auth.authMethod,
+            subscriptionType: bridge.auth.subscriptionType,
+            envelopeKind: bridge.envelope.kind,
+            toolName: bridge.envelope.kind === "tool_call" ? bridge.envelope.name : null,
+            replayIdentity,
+            requestSha256,
+          });
+          return payload;
         } finally {
-          activeRequests -= 1;
+          releaseRequestCapacity();
         }
-      });
-      const payload = responsePayload(body, bridge.envelope, bridge.tokenUsage);
-      writeLog({
-        event: "completed",
-        codexThreadId: bridge.threadId,
-        claudeSessionId: bridge.sessionId,
-        reusedSession: bridge.reusedSession,
-        continuity: bridge.continuity,
-        requestId: bridge.requestId,
-        runDir: bridge.runDir,
-        terminalLog: bridge.terminalLog,
-        transcript: bridge.transcript,
-        resolvedModels: bridge.models,
-        authMethod: bridge.auth.authMethod,
-        subscriptionType: bridge.auth.subscriptionType,
-        envelopeKind: bridge.envelope.kind,
-        toolName: bridge.envelope.kind === "tool_call" ? bridge.envelope.name : null,
-      });
+      }, { signal: consumerController.signal });
       finished = true;
-      if (body?.stream === true) sendStream(res, payload);
-      else sendJson(res, 200, payload);
     } finally {
-      activeControllers.delete(controller);
-      releaseRequestCapacity();
+      activeControllers.delete(consumerController);
       req.removeListener("aborted", abort);
       res.removeListener("close", abort);
     }
+    if (replayResult.replayed) {
+      writeLog({ event: "response_replayed", codexThreadId: key, replayIdentity, requestSha256 });
+    }
+    if (body?.stream === true) sendStream(res, replayResult.payload);
+    else sendJson(res, 200, replayResult.payload);
   } catch (error) {
     const detail = typedError(error);
     writeLog({ event: "failed", codexThreadId: key, errorName: error.name, errorCode: detail.code, error: detail.message });
@@ -734,7 +741,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (!res.headersSent && !res.destroyed) {
       sendJson(res, detail.status, {
-        error: { type: "fable_native_error", code: detail.code, message: detail.message, retryable: detail.retryable },
+        error: {
+          type: "fable_native_error",
+          code: detail.code,
+          message: detail.message,
+          retryable: detail.retryable,
+          ...(detail.evidence ? { evidence: detail.evidence } : {}),
+        },
       });
     }
   }

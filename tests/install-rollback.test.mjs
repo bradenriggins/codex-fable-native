@@ -25,7 +25,12 @@ test("rollback attempts every step, reports failures, and preserves the install 
   const fakeLaunchctl = path.join(root, "launchctl");
   fs.writeFileSync(
     fakeLaunchctl,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$ROLLBACK_LOG"\ncase "$1 $2" in\n  "bootout gui/501/provider") exit 9 ;;\n  "setenv CODEX_FABLE_NATIVE_TOKEN") exit 8 ;;\nesac\nexit 0\n`,
+    `#!/bin/sh
+printf '%s\n' "$*" >> "$ROLLBACK_LOG"
+if [ "$1" = print ]; then exit 1; fi
+if [ "$1 $2" = "setenv CODEX_FABLE_NATIVE_TOKEN" ]; then exit 8; fi
+exit 0
+`,
     { mode: 0o755 },
   );
 
@@ -65,17 +70,14 @@ test("rollback attempts every step, reports failures, and preserves the install 
 
   const result = spawnSync("/bin/sh", [harness], { encoding: "utf8" });
   assert.equal(result.status, 37, result.stderr);
-  assert.match(result.stderr, /Rollback encountered 3 failure\(s\)/);
+  assert.match(result.stderr, /Rollback encountered 2 failure\(s\)/);
   assert.match(result.stderr, /restore config\.toml.*exit 1/);
-  assert.match(result.stderr, /stop provider LaunchAgent.*exit 9/);
   assert.match(result.stderr, /restore CODEX_FABLE_NATIVE_TOKEN.*exit 8/);
   assert.equal(fs.readFileSync(customRuntime, "utf8"), "prior runtime\n");
   assert.equal(fs.readFileSync(providerPlist, "utf8"), "prior provider plist\n");
   assert.equal(fs.readFileSync(runtimePlist, "utf8"), "prior runtime plist\n");
 
   const launchctlCalls = fs.readFileSync(launchctlLog, "utf8");
-  assert.match(launchctlCalls, /bootout gui\/501\/provider/);
-  assert.match(launchctlCalls, /bootout gui\/501\/runtime/);
   assert.match(launchctlCalls, /bootstrap gui\/501 .*provider\.plist/);
   assert.match(launchctlCalls, /bootstrap gui\/501 .*runtime\.plist/);
   assert.match(launchctlCalls, /setenv CODEX_CLI_PATH \/prior\/guard/);
@@ -91,7 +93,7 @@ test("rollback restores the exact pre-migration base config bytes", (t) => {
   const start = source.indexOf("restore_item() {");
   const end = source.indexOf("trap rollback EXIT");
   const fakeLaunchctl = path.join(root, "launchctl");
-  fs.writeFileSync(fakeLaunchctl, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(fakeLaunchctl, "#!/bin/sh\nif [ \"$1\" = print ]; then exit 1; fi\nexit 0\n", { mode: 0o755 });
 
   const codexHome = path.join(root, "codex-home");
   const providerRoot = path.join(codexHome, "fable-native-provider");

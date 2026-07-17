@@ -20,12 +20,18 @@ fallback_to_bundled() {
         exit 78
     fi
     printf '%s\n' "Fable native runtime disabled: $reason. Using the bundled Codex runtime." >&2
+    status_root="$codex_home/fable-native/state"
+    /bin/mkdir -p "$status_root" >/dev/null 2>&1 || true
+    printf '%s\n' '{"code":"runtime_guard_fallback","detail":"see runtime guard stderr; stable supervisor remains loaded"}' > \
+        "$status_root/runtime-guard-status.json.new" 2>/dev/null || true
+    /bin/mv -f "$status_root/runtime-guard-status.json.new" "$status_root/runtime-guard-status.json" 2>/dev/null || true
     "$launchctl_command" unsetenv CODEX_CLI_PATH >/dev/null 2>&1 || true
     "$launchctl_command" unsetenv CODEX_FABLE_NATIVE_TOKEN >/dev/null 2>&1 || true
     "$launchctl_command" unsetenv CODEX_FABLE_NATIVE_CONTROL_URL >/dev/null 2>&1 || true
     uid=$(/usr/bin/id -u)
     "$launchctl_command" bootout "gui/$uid/com.local.codex.fable-native-provider" >/dev/null 2>&1 || true
     "$launchctl_command" bootout "gui/$uid/com.local.codex.fable-native-runtime-env" >/dev/null 2>&1 || true
+    # com.local.codex.fable-native-supervisor is intentionally never unloaded here.
     unset CODEX_CLI_PATH CODEX_FABLE_NATIVE_TOKEN CODEX_FABLE_NATIVE_CONTROL_URL
     exec "$bundled_runtime" "$@"
 }

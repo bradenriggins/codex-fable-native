@@ -1,0 +1,256 @@
+{
+  "schema_version": 1,
+  "release_serial": 2,
+  "package_version": "0.2.0",
+  "status": "active",
+  "issued_at": "2026-07-17T07:39:34Z",
+  "expires_at": "2026-10-15T07:39:34Z",
+  "chatgpt": {
+    "version": "26.715.21425",
+    "build": "5488",
+    "identifier": "com.openai.codex",
+    "team_id": "2DC432GLL2"
+  },
+  "bundled_codex": {
+    "version": "codex-cli 0.145.0-alpha.18",
+    "sha256": "a2bc3f63b0d7ce5c065ae070e16d964fa71192bf6ceb8da82d2315227d55a6bf",
+    "path": "Contents/Resources/codex"
+  },
+  "claude": {
+    "version": "2.1.212 (Claude Code)",
+    "identifier": "com.anthropic.claude-code",
+    "team_id": "Q6L2SF6YDW"
+  },
+  "upstream": {
+    "tag": "rust-v0.145.0-alpha.18",
+    "commit": "f84f9a6406cc55b210395f71b4c6aed236fc7ebb"
+  },
+  "fable_protocol_version": "2",
+  "artifacts": {
+    "runtime": {
+      "path": "dist/codex-fable-runtime-0.145.0-alpha.18",
+      "sha256": "394a27f0d8a9c4c923585ecfd1ad0ef144b7e3f673cd44b830cac63cbf7e363e"
+    },
+    "patch": {
+      "path": "patches/codex-0.145.0-alpha.18-native-fable.patch",
+      "sha256": "a4383f537ae7706bbe4a976369d73c8339f32980fd969837691f3d282b9379b0"
+    }
+  },
+  "assets": [
+    {
+      "path": "config/fable-model-catalog.json",
+      "sha256": "df688bfae8a70f84e26a3b5e3cf5d91c9610b91f21ec4d9ec600b2066fbcf4ae",
+      "mode": "0444"
+    },
+    {
+      "path": "config/fable.toml",
+      "sha256": "be92fd1ae59cb0908aa52e8798b3a5effca4b20a12badaa51b4a8a79a033f0cc",
+      "mode": "0444"
+    },
+    {
+      "path": "dist/codex-fable-runtime-0.145.0-alpha.18",
+      "sha256": "394a27f0d8a9c4c923585ecfd1ad0ef144b7e3f673cd44b830cac63cbf7e363e",
+      "mode": "0555"
+    },
+    {
+      "path": "launchd/com.local.codex.fable-native-provider.plist.in",
+      "sha256": "1d5bc67a0c65fb4309f6b388e11f86dd5d53a2f9998926a90fb75900796fc977",
+      "mode": "0444"
+    },
+    {
+      "path": "launchd/com.local.codex.fable-native-runtime-env.plist.in",
+      "sha256": "cfa23b28b85ed9a5f06d54a4245ab40d8ecda11cd5e54770de6a936a593b0f54",
+      "mode": "0444"
+    },
+    {
+      "path": "launchd/com.local.codex.fable-native-supervisor.plist.in",
+      "sha256": "e9b851c0a78993b049e23ceb8c9653e13d81eaca85f0df23f97f7684275a16ca",
+      "mode": "0444"
+    },
+    {
+      "path": "patches/codex-0.145.0-alpha.18-native-fable.patch",
+      "sha256": "a4383f537ae7706bbe4a976369d73c8339f32980fd969837691f3d282b9379b0",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/artifact-state.mjs",
+      "sha256": "278b7043f2adca0027be140df4598254e3f2d5210d64915470489cbb982ebfb3",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/auth-policy.mjs",
+      "sha256": "956f5798376a7e4bd1d8b10f51697c57f2de5ada27ecb0e0f7ac300186f1159f",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/collaboration-state.mjs",
+      "sha256": "33ee774e1d735d52e5b8ee760562de5ef4d9673354f469ceba9d6c3c2db397db",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/fable-responses-provider.mjs",
+      "sha256": "6bde780f666a74bd71d7659248ff52b4dd68f5563bea88f58798aa45ec6d884e",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/http-boundary.mjs",
+      "sha256": "eb414abdd2883935cb036007b601510d68cfdb33a857b9acc804629bbef7287a",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/interactive-pty.exp",
+      "sha256": "126a906a884517ac09f7ea2045cc7ee35f6a67ec9d0715edfe17947c183c1600",
+      "mode": "0555"
+    },
+    {
+      "path": "provider/prompt-protocol.mjs",
+      "sha256": "c29939e07ed67ebaea40ce781517a2df6ff6925222ae8b7ffdf2d89b3686189d",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/provider-errors.mjs",
+      "sha256": "ea8d6659975d0c5c2033eca8b0a55382f23dad1a1d8ff43d956f5ecb6b5e915a",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/request-capacity.mjs",
+      "sha256": "e118e5fff71b6bbb9da1dee57344c5be0a0e8dbdb9a0712af3f2a6ca744898ef",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/response-replay.mjs",
+      "sha256": "12886ec3c4e882bd7f7b34e2b300e4e1a6b98169efb9bcec0209ee92546165a0",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/responses-wire.mjs",
+      "sha256": "e638b957fbb23e7b674dd89406a96fe64f4e40df3db999f5ba0b0c3bc6c704ad",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/thread-lane-state.mjs",
+      "sha256": "3c05a494898a82545c709c1bbd4becdc41cc85c3c9254bb3a60ee88f14afa4df",
+      "mode": "0444"
+    },
+    {
+      "path": "provider/transcript-reader.mjs",
+      "sha256": "fb1fe6e3416a04900383b8151021ff92558575aef37fb042b522d448c15028d9",
+      "mode": "0444"
+    },
+    {
+      "path": "release.env",
+      "sha256": "cc5ea3d80f4b5bafdd5e42caabda1eac171255c52661a614948bc297cee71e8b",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/activate-runtime-env.sh",
+      "sha256": "a34c43d6e1a86736170f920e62d124b7ceb762be54ef39729ca21558a98c00b1",
+      "mode": "0555"
+    },
+    {
+      "path": "scripts/check-auth.mjs",
+      "sha256": "e4781cc829a03ea645b14f30b35e1a137463eed10634af4e8d57969304b85d33",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/check-config.mjs",
+      "sha256": "4a113ed451438e371eb094a2001549503c515aeb6bd974c49e228f0d9ad92a21",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/check-health.mjs",
+      "sha256": "9733cad1da31c748b4628daef78b37664d5e733f9fba60de65b6598603d10250",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/check-process.mjs",
+      "sha256": "d5e9321dcd63c7aa752d08f351b69e911fb68c2423e847601bb8c042c253a8ac",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/check-supervisor-status.mjs",
+      "sha256": "d25345f1b115c24c295d318aff892e856933b7698874691102bcd933130c5683",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/check-vendor-signature.mjs",
+      "sha256": "38cac271a6c835cd2002b9cc5b4550d8e35adb55f1d3d966d2bbaa820ad7ec2f",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/compatibility-manifest.mjs",
+      "sha256": "cfbbf360d18fc23e6be55a0adf79b0cbe8557d350c4179db5c76159ebc89336d",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/configure.mjs",
+      "sha256": "2804af1b3b1353539ceea6367b435f507aff482cc0942a16809f9fb561cc07fc",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/doctor.sh",
+      "sha256": "83b5ad12d5ff90c3af58dfef3fd01ea4925e661b1a28f9472c4d7ac9f6152031",
+      "mode": "0555"
+    },
+    {
+      "path": "scripts/install.sh",
+      "sha256": "381d10442f551f39d0e6de3f63c70690c70287b0e119ec0f2985aebf9e442343",
+      "mode": "0555"
+    },
+    {
+      "path": "scripts/release-fingerprint.mjs",
+      "sha256": "b7962f0ea38ac4b2538d49d37f0fc1e7c5c73c4381d7cf6668fc4430fe1f9f3a",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/render-install.mjs",
+      "sha256": "d525a666773532cd5f3f724f480eb119e2010f3493f4d06c1d0bf6ee121849fe",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/resolve-config-target.mjs",
+      "sha256": "0efa2865c838ac3ffb3386f998a7948806bfc249e851b6f74012f603bcde9475",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/runtime-guard.sh",
+      "sha256": "ed7c4c81356210f5ab29654db3febec0e35dd72d8e7e9969ad4bf8094b26f4de",
+      "mode": "0555"
+    },
+    {
+      "path": "scripts/stage-release.mjs",
+      "sha256": "38d25985a8613ab8425cdfaab3c9c515c96756a1a2d8511bd04649ba121e246d",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/supervisor.sh",
+      "sha256": "a311f13bf9f9796c94afdbed62fc555fb96d292088530f9857196740604adb91",
+      "mode": "0555"
+    },
+    {
+      "path": "scripts/toml-structure.mjs",
+      "sha256": "0a60078109e74af190aeeb11cfd8de3fa642983918958d84ea5f837f5cc8afb7",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/update.sh",
+      "sha256": "c519ab86bb2eea3c2a3e4a4c7a3afc2fd893579b5467c4d4ab8461f49e6a430f",
+      "mode": "0555"
+    },
+    {
+      "path": "scripts/verify-live-install.mjs",
+      "sha256": "d48a858706f0b0741955510fa53de21d2d51adcc28392c797cc4fff869082e30",
+      "mode": "0444"
+    },
+    {
+      "path": "scripts/verify.sh",
+      "sha256": "2af740a13d9d9f2546e9cd51363897972ba7aec43a8a840d899d7d2a53dfcbdd",
+      "mode": "0555"
+    },
+    {
+      "path": "scripts/write-supervisor-status.mjs",
+      "sha256": "560239ea15db13f47fb9f46e85f26fb828a48c25aa8fb6d6929d5e1587bd18a0",
+      "mode": "0444"
+    }
+  ]
+}

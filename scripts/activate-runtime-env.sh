@@ -7,6 +7,17 @@ provider_root=$(dirname "$script_dir")
 codex_home=$(dirname "$provider_root")
 token_file="$provider_root/token"
 guard="$codex_home/bin/codex-fable-runtime"
+signed_root="$codex_home/fable-native"
+
+if [ -L "$signed_root/current" ] && [ "${FABLE_SIGNED_UPDATE_INTERNAL:-0}" != "1" ] && \
+    [ "${FABLE_SUPERVISOR_ACTIVATION:-0}" != "1" ]; then
+    supervisor="$signed_root/supervisor/supervisor.sh"
+    if [ ! -x "$supervisor" ]; then
+        printf '%s\n' "Signed native Fable release has no stable supervisor." >&2
+        exit 78
+    fi
+    exec "$supervisor"
+fi
 
 if [ ! -x "$guard" ] || [ ! -r "$token_file" ]; then
     printf '%s\n' "Native Fable runtime environment is incomplete." >&2

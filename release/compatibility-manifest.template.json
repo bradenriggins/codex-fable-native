@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "release_serial": 2,
+  "package_version": "0.2.0",
+  "status": "active",
+  "issued_at": "REPLACE_WITH_UTC_TIMESTAMP",
+  "expires_at": "REPLACE_WITH_UTC_TIMESTAMP",
+  "chatgpt": {
+    "version": "26.715.21425",
+    "build": "5488",
+    "identifier": "com.openai.codex",
+    "team_id": "2DC432GLL2"
+  },
+  "bundled_codex": {
+    "version": "codex-cli 0.145.0-alpha.18",
+    "sha256": "a2bc3f63b0d7ce5c065ae070e16d964fa71192bf6ceb8da82d2315227d55a6bf",
+    "path": "Contents/Resources/codex"
+  },
+  "claude": {
+    "version": "2.1.212 (Claude Code)",
+    "identifier": "com.anthropic.claude-code",
+    "team_id": "Q6L2SF6YDW"
+  },
+  "upstream": {
+    "tag": "rust-v0.145.0-alpha.18",
+    "commit": "f84f9a6406cc55b210395f71b4c6aed236fc7ebb"
+  },
+  "fable_protocol_version": "2",
+  "artifacts": {
+    "runtime": {
+      "path": "dist/codex-fable-runtime-0.145.0-alpha.18",
+      "sha256": "REPLACE_WITH_PATCHED_RUNTIME_SHA256"
+    },
+    "patch": {
+      "path": "patches/codex-0.145.0-alpha.18-native-fable.patch",
+      "sha256": "REPLACE_WITH_PATCH_SHA256"
+    }
+  },
+  "assets": []
+}

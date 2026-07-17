@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.local.codex.fable-native-supervisor</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@CODEX_HOME@/fable-native/supervisor/supervisor.sh</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@HOME@</string>
+        <key>CODEX_HOME</key>
+        <string>@CODEX_HOME@</string>
+        <key>CLAUDE_BINARY</key>
+        <string>@CLAUDE_BINARY@</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartInterval</key>
+    <integer>60</integer>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>@CODEX_HOME@/fable-native/state/supervisor.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>@CODEX_HOME@/fable-native/state/supervisor.stderr.log</string>
+</dict>
+</plist>

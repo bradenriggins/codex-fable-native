@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { InputTooLargeError } from "./provider-errors.mjs";
+import { InputTooLargeError, WorkspaceAttestationError } from "./provider-errors.mjs";
 
 const steeringMarker = /^FABLE_NATIVE_STEER:([A-Za-z0-9._-]{1,128})\n([\s\S]*)$/;
 
@@ -40,26 +40,77 @@ function isBootstrapMessage(item, text) {
 }
 
 export function createPromptProtocol({ allowedToolNames, maximumPromptBytes, providerCwd }) {
-  function codexWorkingDirectory(body) {
-    for (const item of [...(body?.input || [])].reverse()) {
-      if (item?.type !== "message") continue;
-      const match = contentText(item.content).match(/<cwd>([^<]+)<\/cwd>/);
-      if (match && path.isAbsolute(match[1]) && fs.existsSync(match[1]) && fs.statSync(match[1]).isDirectory()) {
-        return match[1];
-      }
+  let providerRoot;
+  try {
+    providerRoot = fs.realpathSync.native(providerCwd);
+    if (!fs.statSync(providerRoot).isDirectory()) throw new Error("not a directory");
+  } catch (error) {
+    throw new WorkspaceAttestationError(`provider workspace root is unavailable: ${error}`);
+  }
+
+  function attestedBridgeMetadata(body) {
+    if (!isPlainObject(body?.client_metadata)) {
+      throw new WorkspaceAttestationError("authenticated Codex client_metadata is required");
     }
     const metadata = body?.client_metadata?.["x-codex-turn-metadata"];
-    if (typeof metadata === "string") {
-      try {
-        const workspaces = Object.keys(JSON.parse(metadata)?.workspaces || {});
-        const candidate = workspaces[0];
-        if (candidate && path.isAbsolute(candidate) && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-          return candidate;
-        }
-      } catch {
+    if (typeof metadata !== "string" || !metadata) {
+      throw new WorkspaceAttestationError("authenticated Codex turn metadata is required");
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(metadata);
+    } catch {
+      throw new WorkspaceAttestationError("authenticated Codex turn metadata is not valid JSON");
+    }
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.workspaces)) {
+      throw new WorkspaceAttestationError("Codex turn metadata must attest exactly one workspace root");
+    }
+    const workspaces = Object.keys(parsed.workspaces);
+    if (workspaces.length !== 1) {
+      throw new WorkspaceAttestationError("Codex turn metadata must attest exactly one workspace root");
+    }
+    const candidate = workspaces[0];
+    if (!path.isAbsolute(candidate) || path.normalize(candidate) !== candidate) {
+      throw new WorkspaceAttestationError("attested workspace root must be an absolute canonical path");
+    }
+    let canonical;
+    try {
+      canonical = fs.realpathSync.native(candidate);
+      if (!fs.statSync(canonical).isDirectory()) throw new Error("not a directory");
+    } catch (error) {
+      throw new WorkspaceAttestationError(`attested workspace root is unavailable: ${error}`);
+    }
+    if (canonical !== candidate) {
+      throw new WorkspaceAttestationError("attested workspace root must not contain symlink or alias components");
+    }
+    const relative = path.relative(providerRoot, canonical);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new WorkspaceAttestationError("attested workspace root is outside the configured provider root");
+    }
+    const identityFields = [
+      ["thread_id", body.client_metadata.thread_id],
+      ["session_id", body.client_metadata.session_id],
+      ["turn_id", body.client_metadata.turn_id],
+      ["installation_id", body.client_metadata["x-codex-installation-id"]],
+      ["window_id", body.client_metadata["x-codex-window-id"]],
+    ];
+    for (const [name, topLevel] of identityFields) {
+      const nested = parsed[name];
+      if (typeof nested !== "string" || !nested || typeof topLevel !== "string" || nested !== topLevel) {
+        throw new WorkspaceAttestationError(`Codex ${name} attestation is missing or mismatched`);
       }
     }
-    return providerCwd;
+    return {
+      workingDirectory: canonical,
+      threadId: parsed.thread_id,
+      sessionId: parsed.session_id,
+      turnId: parsed.turn_id,
+      operationIdentity: `${parsed.thread_id}:${parsed.turn_id}`,
+    };
+  }
+
+  function codexWorkingDirectory(body) {
+    return attestedBridgeMetadata(body).workingDirectory;
   }
 
   function steeringMessages(body, inputStart) {
@@ -126,7 +177,7 @@ export function createPromptProtocol({ allowedToolNames, maximumPromptBytes, pro
       }));
   }
 
-  function requestPrompt(body, requestId, inputStart, pendingDispositions = []) {
+  function requestPrompt(body, requestId, inputStart, pendingDispositions = [], workingDirectory = codexWorkingDirectory(body)) {
     const tools = compactTools(body);
     const conversation = compactConversation(body, inputStart);
     for (const disposition of pendingDispositions) {
@@ -153,7 +204,7 @@ Authority and execution rules:
 - Call fable_track_sources to pin every file that materially supports your review and re-check those pins before final synthesis or after a controller revision.
 - Call fable_report_finding for every confirmed P0-P3 issue. Use fable_propose_artifact for an inline comment or patch proposal only after a drift-free source pin or refresh, and pass that exact SHA-256 as base_source_sha256. These native calls do not end your turn.
 
-Native Codex working directory: ${codexWorkingDirectory(body)}
+Native Codex working directory: ${workingDirectory}
 
 Return exactly one JSON object between the exact marker lines shown below. Do not use a Markdown fence and do not write outside the markers.
 
@@ -208,5 +259,5 @@ ${JSON.stringify(conversation)}`;
     throw new Error("Fable returned an unsupported native envelope or requested a tool outside its bounded allowlist");
   }
 
-  return { codexWorkingDirectory, compactTools, extractEnvelope, requestPrompt, steeringMessages };
+  return { attestedBridgeMetadata, codexWorkingDirectory, compactTools, extractEnvelope, requestPrompt, steeringMessages };
 }

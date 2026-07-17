@@ -15,7 +15,7 @@ jobs:
 
       - name: Check scripts and templates
         run: |
-          for file in scripts/build.sh scripts/install.sh scripts/verify.sh; do
+          for file in scripts/build.sh scripts/install.sh scripts/update.sh scripts/doctor.sh scripts/supervisor.sh scripts/verify.sh; do
             test -x "$file" || {
               echo "Documented entrypoint is not executable: $file" >&2
               exit 1
@@ -61,7 +61,7 @@ jobs:
           rustup run "$RUST_TOOLCHAIN" cargo fmt --all -- --check
           rustup run "$RUST_TOOLCHAIN" cargo check --locked -p codex-core
           rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-sandboxing explicit_temp_root_denies_remove_platform_scratch_grants
-          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core multi_agent_v2
+          RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core multi_agent_v2 -- --test-threads=1
           RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core --lib native_fable
           RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core tools::spec_plan::tests
           RUST_MIN_STACK=33554432 rustup run "$RUST_TOOLCHAIN" cargo test --locked -p codex-core fable_collaboration

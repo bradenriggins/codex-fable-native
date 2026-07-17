@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { ControlStateError, maximumControlResponseBytes } from "./provider-errors.mjs";
 
 export function createResponsesWire(providerModel) {
   function responsePayload(body, envelope, tokenUsage) {
@@ -46,9 +47,21 @@ export function createResponsesWire(providerModel) {
     };
   }
 
-  function sendJson(res, status, payload) {
+  function writeJson(res, status, serialized) {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify(payload));
+    res.end(serialized);
+  }
+
+  function sendJson(res, status, payload) {
+    writeJson(res, status, JSON.stringify(payload));
+  }
+
+  function sendControlJson(res, status, payload) {
+    const serialized = JSON.stringify(payload);
+    if (Buffer.byteLength(serialized) > maximumControlResponseBytes) {
+      throw new ControlStateError(`control response exceeds ${maximumControlResponseBytes} bytes`);
+    }
+    writeJson(res, status, serialized);
   }
 
   function sse(res, event, data) {
@@ -132,5 +145,5 @@ export function createResponsesWire(providerModel) {
     };
   }
 
-  return { modelList, responsePayload, sendJson, sendStream };
+  return { modelList, responsePayload, sendControlJson, sendJson, sendStream };
 }

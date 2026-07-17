@@ -18,7 +18,7 @@ Version 0.2 adds the collaboration layer that a real reviewer sub-agent needs:
 - a version/checksum guard that falls back to stock Codex after an incompatible ChatGPT update.
 
 > [!IMPORTANT]
-> This release is pinned to ChatGPT/Codex Desktop `0.144.5`, Claude Code `2.1.212`, and arm64 macOS. It intentionally refuses version drift. Never force the patch onto a different Desktop or Claude release.
+> This release is pinned to ChatGPT `26.715.21425` build `5488`, bundled Codex `0.145.0-alpha.18`, Claude Code `2.1.212`, and arm64 macOS. It intentionally refuses version drift. Never force the patch onto a different Desktop or Claude release.
 
 ## What “native” means here
 
@@ -52,6 +52,8 @@ Controller tools:
 | `inspect_fable` | Read native lifecycle plus rich provider, checkpoint, steering, source, finding, disposition, and artifact state. |
 | `steer_fable` | Submit a bounded instruction to an active Fable turn and expose delivery/read acknowledgements. |
 | `disposition_fable_finding` | Accept, reject, or request more proof for an exact finding revision. |
+| `interrupt_fable` | Interrupt an active Fable turn while retaining the durable child for a later follow-up. |
+| `close_fable` | Close the durable Fable child and remove it from the native controller. |
 
 Fable-child tools:
 
@@ -71,9 +73,10 @@ See [the protocol contract](docs/NATIVE-COLLABORATION-PROTOCOL.md) for acknowled
 | Component | Required value |
 | --- | --- |
 | Package | `0.2.0` |
-| ChatGPT bundled Codex | `codex-cli 0.144.5` |
-| Upstream Codex tag | `rust-v0.144.5` |
-| Upstream Codex commit | `87db9bc18ba5bc82c1cb4e4381b44f693ee35623` |
+| ChatGPT | `26.715.21425` build `5488` |
+| ChatGPT bundled Codex | `codex-cli 0.145.0-alpha.18` |
+| Upstream Codex tag | `rust-v0.145.0-alpha.18` |
+| Upstream Codex commit | `f84f9a6406cc55b210395f71b4c6aed236fc7ebb` |
 | Rust toolchain | `1.95.0` |
 | Claude binary | `2.1.212 (Claude Code)` |
 | macOS | Apple silicon (`arm64`) |
@@ -85,24 +88,27 @@ See [the protocol contract](docs/NATIVE-COLLABORATION-PROTOCOL.md) for acknowled
 
 - `/Applications/ChatGPT.app`
 - `~/.local/bin/claude`, signed in to a Max account with Fable access
-- Git and rustup
-- network access for the pinned OpenAI source and Rust dependencies
-- enough disk space and time for a local Codex release build
+- a published `macos-arm64` compatibility kit for the exact versions above
 
 The Max plan itself is paid. This project removes the Anthropic API-key and metered API route; it does not bypass Claude plan entitlements, rate limits, or a user's optional extra-usage settings. The installer fails unless `claude auth status` reports the normal signed-in first-party Max account with no API key.
 
-## Install
+## Supported persistent install
+
+Use the signed compatibility kit attached to a project release. A repository clone, GitHub-generated source archive, manifest without its detached signature, or locally built runtime is not a supported persistent installation package. If the release has no asset containing all of `release/compatibility-manifest.json`, `release/compatibility-manifest.sig`, `trust/compatibility-release.pub.pem`, and the complete signed manifest asset inventory, then a supported persistent install is not available for that release yet.
+
+After extracting the complete kit, verify that its production trust key has the documented exact-file checksum, then run the signed update path from the kit root:
 
 ```sh
-git clone https://github.com/bradenriggins/codex-fable-native.git
-cd codex-fable-native
+cd codex-fable-native-0.2.0-macos-arm64
+test "$(shasum -a 256 trust/compatibility-release.pub.pem | awk '{print $1}')" = \
+  e93fa7e96b205bad8832b6adf444c2567ca1f73caee882b159b1634ed2001c70
 /Applications/ChatGPT.app/Contents/Resources/codex --version
 ~/.local/bin/claude --version
-./scripts/build.sh
-./scripts/install.sh ./dist/codex-fable-runtime-0.144.5
+./scripts/update.sh release/compatibility-manifest.json release/compatibility-manifest.sig
+./scripts/doctor.sh
 ```
 
-The two version commands must match the table above. The build clones the exact OpenAI commit, applies the public patch, runs the Rust gates, and creates a local binary under ignored `dist/`.
+The two version commands must match the table above. `update.sh` verifies the Ed25519 signature over the raw manifest bytes before using manifest-controlled paths, verifies the exact app/Codex/Claude tuple and signed asset hashes, installs an immutable release, and installs the persistent supervisor. Fully quit ChatGPT with `Cmd-Q`, reopen it, then run `./scripts/verify.sh` from the same kit.
 
 The installer is transactional. Before changing live state it:
 
@@ -117,9 +123,20 @@ The installer is transactional. Before changing live state it:
 
 Native Fable does not depend on changing the user's stock multi-agent feature gate: its dedicated tools remain available whether stock collaboration is Disabled, v1, or v2. The installer leaves that choice untouched. See [`config/codex-config-snippet.toml`](config/codex-config-snippet.toml) for the zero-persistent-config contract.
 
-On failure, it restores the prior config, runtime files, launchd jobs, and launchctl environment.
+On an installer failure, it restores the prior config, runtime files, launchd jobs, and launchctl environment. The signed update path additionally owns the immutable release pointer and supervisor transaction described in [update and recovery](docs/UPDATE-RECOVERY.md).
 
-Fully quit ChatGPT with `Cmd-Q`, reopen it, then run:
+### Non-supervised development install
+
+Contributors can build the exact pinned source locally to test a checkout. This path requires Git, rustup, network access for the pinned OpenAI source and Rust dependencies, and enough disk space for a release build:
+
+```sh
+git clone https://github.com/bradenriggins/codex-fable-native.git
+cd codex-fable-native
+./scripts/build.sh
+./scripts/install.sh ./dist/codex-fable-runtime-0.145.0-alpha.18
+```
+
+Direct `install.sh` does not install the stable supervisor, create an immutable signed release, or make the local build a supported persistent installation. It is only the development path. Fully quit ChatGPT with `Cmd-Q`, reopen it, then run:
 
 ```sh
 ./scripts/verify.sh
@@ -170,7 +187,7 @@ native status. Do not use the Fable tools for that child.
 
 ## ChatGPT updates and persistence
 
-LaunchAgents restore the provider and runtime environment after login/restart. The runtime guard validates on every Codex launch:
+LaunchAgents restore the provider and runtime environment after login/restart. A separate stable supervisor survives compatibility fallback. The runtime guard validates on every Codex launch:
 
 1. custom runtime path, SHA-256, and version;
 2. bundled runtime path, SHA-256, and version; and
@@ -178,7 +195,14 @@ LaunchAgents restore the provider and runtime environment after login/restart. T
 
 Only after those checks pass does the guard append complete `model_providers.fable_subscription` and `agents.fable` inline tables to the patched process. The complete tables replace rather than merge any inherited fields, the Fable catalog pins direct tool mode, and the patched spawn path independently attests the effective provider/role contract.
 
-If ChatGPT updates, any bundled checksum/version mismatch globally removes the Fable control variables, terminates both Fable LaunchAgents, and immediately executes ChatGPT's untouched bundled Codex binary with the untouched base config and no Fable CLI overrides. Fable tools become unavailable, while ordinary Codex and stock multi-agent tasks retain the user's own feature/model/version configuration. Re-enable Fable only after this repository publishes a patch for the new exact version.
+If ChatGPT updates, any bundled checksum/version mismatch globally removes the Fable control variables, terminates the provider and runtime-environment LaunchAgents, and immediately executes ChatGPT's untouched bundled Codex binary with the untouched base config and no Fable CLI overrides. It does not unload the stable supervisor. Fable tools become unavailable, while ordinary Codex and stock multi-agent tasks retain the user's own feature/model/version configuration.
+
+The supported initial persistent install and all reviewed updates use a raw-byte Ed25519-signed compatibility manifest, an immutable versioned release directory, an atomic `current` pointer, a monotonic release serial, an exclusive update lock, OpenAI/Anthropic code-signature checks, and post-activation pointer rollback. The supervisor can reactivate only an already installed release whose complete tuple and signed assets match. It never fetches or builds unknown source and never semantically rebases a patch. See [update and recovery](docs/UPDATE-RECOVERY.md) and the [release process](docs/RELEASE-PROCESS.md).
+
+```sh
+./scripts/doctor.sh
+./scripts/update.sh release/compatibility-manifest.json release/compatibility-manifest.sig
+```
 
 ## Security and local data
 
@@ -233,6 +257,6 @@ No Fable provider or role table needs removal from `config.toml`: v0.2 never per
 
 ## Scope and license
 
-This is an experimental, unofficial project. It is not an OpenAI or Anthropic product, and neither company endorses it. It does not redistribute either vendor's binary, credentials, or private transcripts. Recipients compile the patch against pinned public OpenAI source and use their own installed Claude binary and account.
+This is an experimental, unofficial project. It is not an OpenAI or Anthropic product, and neither company endorses it. It does not redistribute ChatGPT, Claude, credentials, or private transcripts. A published binary compatibility kit may contain the project-built, patched Codex runtime for the exact reviewed OpenAI source commit; it must also carry the applicable license, NOTICE, modification, and third-party attribution material documented in the [release process](docs/RELEASE-PROCESS.md). Source-only users can instead compile the public patch locally. Every user supplies their own installed ChatGPT and Claude binaries and account.
 
 Repository source is Apache-2.0. The Codex patch remains derived from and subject to the upstream OpenAI license and notices.

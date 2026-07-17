@@ -2,12 +2,36 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import {
+  maximumArtifactBodyBytes,
+  maximumArtifactDiffBytes,
+  maximumControlResponseBytes,
+  providerProtocolCapabilities,
+  providerProtocolVersion,
+} from "../provider/provider-errors.mjs";
 
 test("Fable advertises unified exec shell semantics", () => {
   const catalog = JSON.parse(fs.readFileSync("config/fable-model-catalog.json", "utf8"));
   const fable = catalog.models.find((model) => model.slug === "fable-native");
   assert.equal(fable?.shell_type, "unified_exec");
   assert.equal(fable?.tool_mode, "direct");
+});
+
+test("provider protocol capabilities expose the exact bounded control contract", () => {
+  assert.equal(providerProtocolVersion, 2);
+  assert.equal(maximumArtifactBodyBytes, 12_288);
+  assert.equal(maximumArtifactDiffBytes, 49_152);
+  assert.equal(maximumControlResponseBytes, 262_144);
+  assert.deepEqual(providerProtocolCapabilities, {
+    inspect_pagination: true,
+    inspect_max_limit: 5,
+    artifact_detail: true,
+    artifact_body_max_bytes: 12_288,
+    artifact_diff_max_bytes: 49_152,
+    control_response_max_bytes: 262_144,
+    steering_acknowledgements: ["queued", "delivered", "read"],
+    source_fresh_read: true,
+  });
 });
 
 test("provider modules stay below the focused-module line budget", () => {

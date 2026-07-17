@@ -1,4 +1,4 @@
-# Native collaboration protocol
+# Native collaboration protocol v2
 
 ## Contract
 
@@ -36,6 +36,8 @@ Root session only:
 - `inspect_fable`
 - `steer_fable`
 - `disposition_fable_finding`
+- `interrupt_fable`
+- `close_fable`
 
 Role `fable` child only:
 

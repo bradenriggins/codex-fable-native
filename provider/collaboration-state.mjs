@@ -10,7 +10,6 @@ import {
   ControlValidationError,
   activeLifecycleStatuses,
   assertOperationId,
-  assertPatchTargetsFile,
   assertPlainObject,
   assertText,
   assertThreadId,
@@ -18,6 +17,8 @@ import {
   cloneJson,
   compactOperationResult,
   defaultInspectLimit,
+  defaultOperationReplayTtlMs,
+  defaultOperationTombstoneTtlMs,
   defaultThreadRetentionMs,
   dispositionRevisionId,
   documentedLifecycleStatuses,
@@ -35,6 +36,7 @@ import {
   timestamp,
   validateState,
 } from "./provider-errors.mjs";
+import { artifactDetailFromState, proposeArtifactInState } from "./artifact-state.mjs";
 
 export { ControlError };
 
@@ -44,6 +46,9 @@ export class CollaborationState {
     maximumSourceKeys = maximumLedgerItems,
     threadRetentionMs = defaultThreadRetentionMs,
     maximumArchivedThreads = maximumLedgerItems,
+    operationReplayTtlMs = defaultOperationReplayTtlMs,
+    operationTombstoneTtlMs = defaultOperationTombstoneTtlMs,
+    now = () => Date.now(),
   } = {}) {
     this.root = root;
     this.archiveRoot = path.join(root, ".archive");
@@ -54,6 +59,16 @@ export class CollaborationState {
     this.maximumSourceKeys = maximumSourceKeys;
     this.threadRetentionMs = threadRetentionMs;
     this.maximumArchivedThreads = maximumArchivedThreads;
+    if (!Number.isSafeInteger(operationReplayTtlMs) || operationReplayTtlMs < 1) {
+      throw new TypeError("operationReplayTtlMs must be a positive integer");
+    }
+    if (!Number.isSafeInteger(operationTombstoneTtlMs) || operationTombstoneTtlMs <= operationReplayTtlMs) {
+      throw new TypeError("operationTombstoneTtlMs must be an integer longer than operationReplayTtlMs");
+    }
+    if (typeof now !== "function") throw new TypeError("now must be a function");
+    this.operationReplayTtlMs = operationReplayTtlMs;
+    this.operationTombstoneTtlMs = operationTombstoneTtlMs;
+    this.now = now;
     this.reconciledThreadIds = [];
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
     fs.mkdirSync(this.archiveRoot, { recursive: true, mode: 0o700 });
@@ -228,6 +243,64 @@ export class CollaborationState {
     });
   }
 
+  compactOperations(state) {
+    const now = this.now();
+    let changed = false;
+    for (const item of state.operations) {
+      if ((item.status === undefined || item.status === "active")
+        && now - Date.parse(item.applied_at) >= this.operationReplayTtlMs) {
+        item.status = "expired";
+        item.expired_at = new Date(Date.parse(item.applied_at) + this.operationReplayTtlMs).toISOString();
+        item.forget_after = new Date(
+          Date.parse(item.applied_at) + this.operationReplayTtlMs + this.operationTombstoneTtlMs,
+        ).toISOString();
+        delete item.result;
+        changed = true;
+      }
+    }
+    const retained = state.operations.filter((item) => (
+      item.status !== "expired" || now < Date.parse(item.forget_after)
+    ));
+    if (retained.length !== state.operations.length) {
+      state.operations = retained;
+      changed = true;
+    }
+    return changed;
+  }
+
+  operationCapacityError(state) {
+    const now = this.now();
+    const retryAt = Math.min(...state.operations.map((item) => (
+      item.status === "expired"
+        ? Date.parse(item.forget_after)
+        : Date.parse(item.applied_at) + this.operationReplayTtlMs + this.operationTombstoneTtlMs
+    )));
+    const retryAfterMs = Math.max(1, retryAt - now);
+    return new ControlCapacityError(
+      `durable operation ledger reached its ${maximumOperationItems}-item capacity`,
+      "operation_capacity_exceeded",
+      {
+        retryable: true,
+        evidence: {
+          retry_after_ms: retryAfterMs,
+          retry_after_at: new Date(now + retryAfterMs).toISOString(),
+        },
+      },
+    );
+  }
+
+  operationExpiredError(operationId, replay) {
+    return new ControlConflictError(
+      `operation_id ${operationId} is outside the ${this.operationReplayTtlMs}ms replay window`,
+      "operation_expired",
+      {
+        replay_window_ms: this.operationReplayTtlMs,
+        tombstone_horizon_ms: this.operationTombstoneTtlMs,
+        forget_after: replay.forget_after,
+      },
+    );
+  }
+
   async mutateIdempotently(threadId, operationId, kind, payload, operation) {
     const acceptedOperationId = assertOperationId(operationId);
     assertPlainObject(payload, `${kind} payload`);
@@ -235,6 +308,7 @@ export class CollaborationState {
     return this.serialized(threadId, async () => {
       this.ensureActive(threadId);
       const state = this.load(threadId);
+      if (this.compactOperations(state)) privateWrite(this.statePath(threadId), state);
       const replay = state.operations.find((item) => item.operation_id === acceptedOperationId);
       if (replay) {
         if (replay.kind !== kind || replay.payload_sha256 !== payloadSha256) {
@@ -243,7 +317,13 @@ export class CollaborationState {
             "operation_conflict",
           );
         }
+        if (replay.status === "expired") {
+          throw this.operationExpiredError(acceptedOperationId, replay);
+        }
         return cloneJson(replay.result);
+      }
+      if (state.operations.length >= maximumOperationItems) {
+        throw this.operationCapacityError(state);
       }
       const result = await operation(state);
       const response = compactOperationResult(kind, result);
@@ -251,10 +331,9 @@ export class CollaborationState {
         operation_id: acceptedOperationId,
         kind,
         payload_sha256: payloadSha256,
-        applied_at: timestamp(),
+        applied_at: new Date(this.now()).toISOString(),
         result: cloneJson(response),
       });
-      state.operations = state.operations.slice(-maximumOperationItems);
       state.updated_at = timestamp();
       privateWrite(this.statePath(threadId), state);
       return response;
@@ -275,6 +354,7 @@ export class CollaborationState {
         if (!(error instanceof ControlNotFoundError)) throw error;
         state = baseState(acceptedThreadId);
       }
+      if (this.compactOperations(state)) privateWrite(this.statePath(acceptedThreadId), state);
       const replay = state.operations.find((item) => item.operation_id === acceptedOperationId);
       if (replay) {
         if (replay.kind !== "register" || replay.payload_sha256 !== payloadSha256) {
@@ -283,10 +363,16 @@ export class CollaborationState {
             "operation_conflict",
           );
         }
+        if (replay.status === "expired") {
+          throw this.operationExpiredError(acceptedOperationId, replay);
+        }
         return cloneJson(replay.result);
       }
       if (state.task_name !== null) {
         throw new ControlConflictError(`native Fable thread ${acceptedThreadId} is already registered`);
+      }
+      if (state.operations.length >= maximumOperationItems) {
+        throw this.operationCapacityError(state);
       }
       this.recoverCapacity(acceptedThreadId);
       const registeredThreads = this.activeThreadIds().length;
@@ -306,10 +392,9 @@ export class CollaborationState {
         operation_id: acceptedOperationId,
         kind: "register",
         payload_sha256: payloadSha256,
-        applied_at: timestamp(),
+        applied_at: new Date(this.now()).toISOString(),
         result: cloneJson(result),
       });
-      state.operations = state.operations.slice(-maximumOperationItems);
       state.updated_at = timestamp();
       privateWrite(this.statePath(acceptedThreadId), state);
       return result;
@@ -627,60 +712,15 @@ export class CollaborationState {
   proposeArtifact(threadId, artifact) {
     assertPlainObject(artifact, "artifact");
     const { operation_id: operationId, ...payload } = artifact;
-    return this.mutateIdempotently(threadId, operationId, "propose_artifact", payload, (state) => {
-      if (state.artifacts.length >= maximumLedgerItems) {
-        throw new ControlCapacityError("artifact ledger is full", "artifact_capacity_exceeded");
-      }
-      const kind = assertText(artifact.kind, "kind", 32);
-      if (!["inline_comment", "patch"].includes(kind)) {
-        throw new ControlValidationError("artifact kind must be inline_comment or patch");
-      }
-      const file = assertText(artifact.file, "file", 4_000);
-      const baseSourceSha256 = assertText(artifact.base_source_sha256, "base_source_sha256", 64);
-      if (!/^[a-f0-9]{64}$/.test(baseSourceSha256)) {
-        throw new ControlValidationError("base_source_sha256 must be a lowercase SHA-256 digest");
-      }
-      const pinnedSource = state.sources[file];
-      if (pinnedSource?.fingerprint?.state !== "present" || pinnedSource.fingerprint.sha256 !== baseSourceSha256) {
-        throw new ControlConflictError(`artifact base digest does not match the pinned source ${file}`, "artifact_source_mismatch");
-      }
-      if (state.source_drift.some((item) => item.path === file && item.changed)) {
-        throw new ControlConflictError(`artifact source ${file} has unresolved drift`, "artifact_source_drift");
-      }
-      const startLine = artifact.start_line === null || artifact.start_line === undefined
-        ? null
-        : Number(artifact.start_line);
-      const endLine = artifact.end_line === null || artifact.end_line === undefined
-        ? null
-        : Number(artifact.end_line);
-      if ((startLine !== null && (!Number.isInteger(startLine) || startLine <= 0))
-        || (endLine !== null && (!Number.isInteger(endLine) || endLine <= 0))) {
-        throw new ControlValidationError("artifact lines must be one-based integers");
-      }
-      if (startLine !== null && endLine !== null && endLine < startLine) {
-        throw new ControlValidationError("artifact end_line cannot precede start_line");
-      }
-      const diff = artifact.diff ? assertText(artifact.diff, "diff", 48_000) : null;
-      if (kind === "patch") {
-        if (!diff) throw new ControlValidationError("patch artifacts require a unified diff");
-        assertPatchTargetsFile(diff, file);
-      }
-      const item = {
-        artifact_id: crypto.randomUUID(),
-        proposed_at: timestamp(),
-        kind,
-        title: assertText(artifact.title, "title", 300),
-        file,
-        start_line: startLine,
-        end_line: endLine,
-        body: assertText(artifact.body, "body", 12_000),
-        diff,
-        base_source_sha256: baseSourceSha256,
-      };
-      item.body_sha256 = crypto.createHash("sha256").update(item.body).digest("hex");
-      item.diff_sha256 = item.diff ? crypto.createHash("sha256").update(item.diff).digest("hex") : null;
-      state.artifacts.push(item);
-      return item;
+    return this.mutateIdempotently(threadId, operationId, "propose_artifact", payload, (state) => (
+      proposeArtifactInState(state, artifact, { threadId, statePath: this.statePath(threadId) })
+    ));
+  }
+
+  artifact(threadId, artifactId) {
+    return this.serialized(threadId, async () => {
+      const state = this.load(threadId);
+      return artifactDetailFromState(state, threadId, artifactId);
     });
   }
 

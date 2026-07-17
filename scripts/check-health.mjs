@@ -9,6 +9,16 @@ if (!tokenFile || !instanceFile || !expectedClaudeVersion) {
 
 const token = fs.readFileSync(tokenFile, "utf8").trim();
 const instanceId = fs.readFileSync(instanceFile, "utf8").trim();
+const expectedCapabilities = {
+  inspect_pagination: true,
+  inspect_max_limit: 5,
+  artifact_detail: true,
+  artifact_body_max_bytes: 12_288,
+  artifact_diff_max_bytes: 49_152,
+  control_response_max_bytes: 262_144,
+  steering_acknowledgements: ["queued", "delivered", "read"],
+  source_fresh_read: true,
+};
 
 const payload = await new Promise((resolve, reject) => {
   const request = http.get(
@@ -44,7 +54,8 @@ const payload = await new Promise((resolve, reject) => {
 if (
   payload.ok !== true ||
   payload.provider !== "fable-native" ||
-  payload.protocol_version !== 1 ||
+  payload.protocol_version !== 2 ||
+  JSON.stringify(payload.capabilities) !== JSON.stringify(expectedCapabilities) ||
   payload.instance_id !== instanceId ||
   payload.model !== "claude-fable-5" ||
   payload.effort !== "max" ||

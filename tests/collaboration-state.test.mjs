@@ -120,10 +120,21 @@ test("source pins, findings, dispositions, and artifacts remain durable", async 
     start_line: 1,
     body: "Record the reviewed commit and digest.",
     base_source_sha256: "a".repeat(64),
+    current_source: {
+      path: "/repo/README.md",
+      state: "present",
+      size: 11,
+      sha256: "b".repeat(64),
+      environment_id: "local",
+    },
   };
   await assert.rejects(
     () => state.proposeArtifact(threadId, { ...artifactInput, operation_id: operationId("artifact-drift") }),
-    /unresolved drift/,
+    (error) => (
+      error.code === "artifact_source_drift"
+      && error.evidence.expected.sha256 === "a".repeat(64)
+      && error.evidence.actual.sha256 === "b".repeat(64)
+    ),
   );
   await state.trackSources(threadId, {
     action: "refresh",
@@ -133,6 +144,10 @@ test("source pins, findings, dispositions, and artifacts remain durable", async 
   const artifact = await state.proposeArtifact(threadId, {
     ...artifactInput,
     base_source_sha256: "b".repeat(64),
+    current_source: {
+      ...artifactInput.current_source,
+      sha256: "b".repeat(64),
+    },
     operation_id: operationId("artifact"),
   });
   const inspected = await state.inspect(threadId);
@@ -142,6 +157,14 @@ test("source pins, findings, dispositions, and artifacts remain durable", async 
   assert.match(inspected.artifacts[0].body_sha256, /^[a-f0-9]{64}$/);
   assert.equal(inspected.artifacts[0].base_source_sha256, "b".repeat(64));
   assert.equal(inspected.source_drift.length, 0);
+  const artifactDetail = await state.artifact(threadId, artifact.artifact_id);
+  assert.equal(artifactDetail.artifact_id, artifact.artifact_id);
+  assert.equal(artifactDetail.body, artifactInput.body);
+  assert.equal(artifactDetail.diff, null);
+  await assert.rejects(
+    () => state.artifact(threadId, "missing-artifact"),
+    (error) => error.code === "artifact_not_found" && error.status === 404,
+  );
 });
 
 test("corrupt durable state is surfaced instead of silently discarded", async (t) => {
@@ -198,6 +221,120 @@ test("operation ids make mutations durable and conflict on payload reuse", async
     () => state.reportFinding(threadId, { ...finding, title: "Conflicting replay" }),
     (error) => error.code === "operation_conflict" && error.status === 409,
   );
+});
+
+test("unexpired operation replay survives more than 256 intervening mutations", async (t) => {
+  const threadId = "thread-long-idempotency-window";
+  const { state } = await registeredState(t, threadId);
+  const replayOperation = operationId("long-replay");
+  const first = await state.checkpoint(
+    threadId,
+    { phase: "first", summary: "must remain replayable" },
+    replayOperation,
+  );
+  for (let index = 0; index < 300; index += 1) {
+    await state.checkpoint(
+      threadId,
+      { phase: `phase-${index}`, summary: `intervening ${index}` },
+      operationId("intervening"),
+    );
+  }
+  const replay = await state.checkpoint(
+    threadId,
+    { phase: "first", summary: "must remain replayable" },
+    replayOperation,
+  );
+  assert.deepEqual(replay, first);
+  assert.equal((await state.inspect(threadId)).operation_count, 302);
+});
+
+test("expired operation ids fail explicitly instead of silently reapplying", async (t) => {
+  const threadId = "thread-expired-idempotency";
+  let now = Date.parse("2026-07-17T00:00:00.000Z");
+  const { root, state } = temporaryState(t, {
+    operationReplayTtlMs: 10,
+    operationTombstoneTtlMs: 100,
+    now: () => now,
+  });
+  await state.register(threadId, "expired operation proof", operationId("expired-register"));
+  const replayOperation = operationId("expired-checkpoint");
+  await state.checkpoint(threadId, { phase: "first", summary: "apply once" }, replayOperation);
+  now += 11;
+  const stateFile = path.join(root, threadId, "thread.json");
+  await assert.rejects(
+    () => state.checkpoint(threadId, { phase: "first", summary: "apply once" }, replayOperation),
+    (error) => error.code === "operation_expired" && error.status === 409,
+  );
+  await assert.rejects(
+    () => state.checkpoint(threadId, { phase: "changed", summary: "different digest" }, replayOperation),
+    (error) => error.code === "operation_conflict" && error.status === 409,
+  );
+  assert.equal((await state.inspect(threadId)).activity.checkpoints.length, 1);
+  const tombstone = JSON.parse(fs.readFileSync(stateFile, "utf8")).operations
+    .find((item) => item.operation_id === replayOperation);
+  assert.equal(tombstone.status, "expired");
+  assert.equal(Object.hasOwn(tombstone, "result"), false);
+});
+
+test("operation tombstone compaction keeps long-lived threads bounded beyond 4096 mutations", async (t) => {
+  const threadId = "thread-operation-compaction";
+  let now = Date.parse("2026-07-17T00:00:00.000Z");
+  const { root, state } = temporaryState(t, {
+    operationReplayTtlMs: 1,
+    operationTombstoneTtlMs: 2,
+    now: () => now,
+  });
+  await state.register(threadId, "operation compaction", operationId("compaction-register"));
+  for (let index = 0; index < 4_200; index += 1) {
+    await state.checkpoint(
+      threadId,
+      { phase: "compaction", summary: `mutation ${index}` },
+      operationId("compaction-operation"),
+    );
+    now += 4;
+  }
+  const file = path.join(root, threadId, "thread.json");
+  const durable = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.ok(durable.operations.length <= 2, `retained ${durable.operations.length} operation records`);
+  assert.ok(fs.statSync(file).size < 100_000, `operation state grew to ${fs.statSync(file).size} bytes`);
+  assert.equal((await state.inspect(threadId)).activity.checkpoints.length, 5);
+});
+
+test("operation capacity is retryable and recovers at the explicit tombstone horizon", async (t) => {
+  const threadId = "thread-operation-capacity-recovery";
+  let now = Date.parse("2026-07-17T00:00:00.000Z");
+  const { root, state } = temporaryState(t, {
+    operationReplayTtlMs: 10,
+    operationTombstoneTtlMs: 100,
+    now: () => now,
+  });
+  await state.register(threadId, "capacity recovery", operationId("capacity-register"));
+  const file = path.join(root, threadId, "thread.json");
+  const durable = JSON.parse(fs.readFileSync(file, "utf8"));
+  const template = durable.operations[0];
+  durable.operations = Array.from({ length: 4_096 }, (_, index) => ({
+    ...template,
+    operation_id: `capacity-seed-${index}`,
+  }));
+  fs.writeFileSync(file, `${JSON.stringify(durable, null, 2)}\n`, { mode: 0o600 });
+
+  const nextOperation = "capacity-next-operation";
+  await assert.rejects(
+    () => state.checkpoint(threadId, { phase: "capacity", summary: "retry later" }, nextOperation),
+    (error) => (
+      error.code === "operation_capacity_exceeded"
+      && error.retryable === true
+      && error.evidence.retry_after_ms === 110
+    ),
+  );
+  now += 111;
+  const recovered = await state.checkpoint(
+    threadId,
+    { phase: "capacity", summary: "retry later" },
+    nextOperation,
+  );
+  assert.match(recovered.checkpoint_id, /^[a-f0-9-]{36}$/);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).operations.length, 1);
 });
 
 test("source drift is retained per path and refresh clears only refreshed paths", async (t) => {
@@ -317,6 +454,13 @@ test("finding confidence and all evidence line numbers use strict integer contra
     file: "README.md",
     body: "Exact lines only.",
     base_source_sha256: "c".repeat(64),
+    current_source: {
+      path: "README.md",
+      state: "present",
+      size: 10,
+      sha256: "c".repeat(64),
+      environment_id: "local",
+    },
   };
   await assert.rejects(
     () => state.proposeArtifact(threadId, { ...artifact, start_line: 2.5, operation_id: operationId("fractional-artifact") }),
@@ -495,6 +639,13 @@ test("patch artifacts reject every unified header that differs from artifact.fil
     file: "provider/target.mjs",
     body: "Change the exact pinned file.",
     base_source_sha256: digest,
+    current_source: {
+      path: "provider/target.mjs",
+      state: "present",
+      size: 10,
+      sha256: digest,
+      environment_id: "local",
+    },
   };
   await assert.rejects(
     () => state.proposeArtifact(threadId, {
