@@ -50,14 +50,30 @@ Tool hiding is not the only boundary: handlers revalidate the target/receiver ro
 
 Fable receives an empty extension registry, isolated plugin/MCP managers, no inherited extension state, no dynamic tools, and only the primary selected workspace environment. Skill, plugin, MCP, connector, and tool-suggestion discovery exits before loading. Its visible and registered tool plan contains only sandboxed shell execution plus the four reporting tools. A router-bound Fable identity independently rejects every namespace and every non-allowlisted call, including fabricated, hidden, deferred, extension, MCP, dynamic, and code-mode calls. Ordinary children retain the stock service and tool paths.
 
+## Canonical transcript and live progress
+
+The Fable child uses the stock Codex rollout as the authoritative activity stream. That rollout drives the clickable Desktop transcript and is also the source read by `inspect_fable`; the provider ledger is supplemental protocol state, not a substitute transcript.
+
+The provider opens a Responses SSE stream when the single-flight producer starts, before the interactive Claude turn completes. It emits an observable bridge lifecycle summary, `Starting the native Fable session.`, so startup is visible without fabricating or exposing private model reasoning. Fable then returns exactly one bounded native envelope per model boundary:
+
+- `progress` becomes an assistant message with `phase = "commentary"` and `end_turn = false`;
+- `tool` becomes a native function call, Codex executes it, and its native result is sent through the next Responses request to the same Claude session; and
+- `final` becomes an assistant message with `phase = "final_answer"` and `end_turn = true`.
+
+Progress text must report observable work or evidence. It may not claim hidden chain-of-thought, may not occur twice consecutively without a tool boundary, and is capped at 31 updates for one durable lane. Empty signed Claude thinking records are useful for model identity and usage telemetry but are never converted into invented narration. If the provider fails after SSE headers are committed, it emits a typed `response.failed` event rather than truncating the stream.
+
+Response identity is durable and single-flight. Only the producer consumer opens the live stream; concurrent duplicates follow or replay the same completed response without duplicating canonical child items. On restart, completed response identities replay from durable state, while the canonical Codex rollout retains the already-emitted ordered activity.
+
+`inspect_fable` accepts `activity_cursor` and `activity_limit`. It reads bounded `event_msg` and `response_item` records directly from the child rollout, returns them oldest-first under `native_activity`, and supplies `pagination.next_cursor` until exhausted. Individual rollout lines and returned event bodies are size-bounded. The response identifies the source as `canonical_child_rollout` and includes the resolved rollout path so parent-side proof can establish that inspection and Desktop are observing the same record.
+
 ## Checkpoints
 
 1. Fable calls `fable_checkpoint` at a meaningful phase boundary.
 2. The provider atomically stores phase, summary, file, tool, and timestamp.
-3. Codex submits an encrypted native notification to the parent with `trigger_turn = false`.
+3. Codex submits a plaintext native notification to the parent with `trigger_turn = false`.
 4. Fable's turn continues.
 
-The tool reports persistence plus parent-notification submission. It does not claim the parent model consumed the notification immediately.
+The notification is locally synthesized by the patched runtime, so it must use native plaintext communication protection. `encrypted_content` is reserved for ciphertext produced by the upstream provider; putting locally generated text in that field causes the next parent request to fail provider decryption. The tool reports persistence plus parent-notification submission. It does not claim the parent model consumed the notification immediately.
 
 ## Steering acknowledgements
 
@@ -99,7 +115,7 @@ Unread dispositions are automatically included in the next delegated Fable promp
 
 Artifacts are `inline_comment` or `patch`. They store file/line targeting, rationale/body, optional unified diff, content digests, and the exact SHA-256 of the latest pinned source. Creation fails with a typed conflict when that source is unpinned, mismatched, or has unresolved drift. They never edit the checkout. Codex remains the investigator/editor; Fable remains an independent reviewer.
 
-Codex Desktop renders these calls as generic native tool rows today. Bespoke visual cards require a closed Desktop renderer update and are outside this source patch.
+Codex Desktop renders the full clickable child transcript with stock components. These collaboration calls appear as generic native tool rows; bespoke visual cards require a closed Desktop renderer update and are outside this source patch.
 
 ## Status
 
@@ -121,9 +137,11 @@ Codex Desktop renders these calls as generic native tool rows today. Bespoke vis
 - `model_drift`
 - `compatibility_mismatch`
 - `continuity_lost`
+- `protocol_violation`
+- `provider_timeout`
 - `provider_failed`
 
-It also exposes last activity, elapsed time, current file/tool, authentic transcript token usage, continuity mode, checkpoints, acknowledgements, source drift, findings, dispositions, and artifacts.
+It also exposes `native_activity` from the canonical child rollout, last activity, elapsed time, current file/tool, authentic transcript token usage, continuity mode, checkpoints, acknowledgements, source drift, findings, dispositions, and artifacts.
 
 `stalled` is derived after 120 seconds without meaningful activity during `authenticating`, `launching`, or `reasoning`; it does not overwrite native lifecycle status.
 
@@ -138,7 +156,7 @@ Thread mapping stores the Claude session ID plus a fingerprint of the last commi
 
 ## Transport and billing boundary
 
-Claude is launched interactively through Expect with no `-p`/`--print`. The prompt is sent after the interactive `$` prompt over the PTY from a private file, terminal echo is disabled, and Expect unlinks the file immediately after reading it. Startup scrubbing removes any file left by an abrupt prior crash. Prompt text never appears in argv or retained terminal logs.
+Claude is launched interactively through Expect with no `-p`/`--print`. It uses `--permission-mode dontAsk` with an explicitly empty `--tools` set: Claude cannot execute tools or open permission prompts, while avoiding plan mode's conflicting instruction to perform Claude-side read-only commands. The prompt is sent after the interactive `$` prompt over the PTY from a private file, terminal echo is disabled, and Expect unlinks the file immediately after reading it. Startup scrubbing removes any file left by an abrupt prior crash. Prompt text never appears in argv or retained terminal logs.
 
 Every request rechecks:
 

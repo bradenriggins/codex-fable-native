@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "release_serial": 2,
+  "release_serial": 4,
   "package_version": "0.2.0",
   "status": "active",
-  "issued_at": "2026-07-17T07:39:34Z",
-  "expires_at": "2026-10-15T07:39:34Z",
+  "issued_at": "2026-07-17T17:47:56Z",
+  "expires_at": "2026-10-15T17:47:56Z",
   "chatgpt": {
     "version": "26.715.21425",
     "build": "5488",
@@ -29,11 +29,11 @@
   "artifacts": {
     "runtime": {
       "path": "dist/codex-fable-runtime-0.145.0-alpha.18",
-      "sha256": "394a27f0d8a9c4c923585ecfd1ad0ef144b7e3f673cd44b830cac63cbf7e363e"
+      "sha256": "a34a7dd2d0326072fa4c96f5c96676d825a8af8dd2ce24db14f683425272b57f"
     },
     "patch": {
       "path": "patches/codex-0.145.0-alpha.18-native-fable.patch",
-      "sha256": "a4383f537ae7706bbe4a976369d73c8339f32980fd969837691f3d282b9379b0"
+      "sha256": "f8ac21284b32ec59b1035bbbbb6671873c4294015023d746c7e001db2667a85e"
     }
   },
   "assets": [
@@ -49,7 +49,7 @@
     },
     {
       "path": "dist/codex-fable-runtime-0.145.0-alpha.18",
-      "sha256": "394a27f0d8a9c4c923585ecfd1ad0ef144b7e3f673cd44b830cac63cbf7e363e",
+      "sha256": "a34a7dd2d0326072fa4c96f5c96676d825a8af8dd2ce24db14f683425272b57f",
       "mode": "0555"
     },
     {
@@ -69,7 +69,7 @@
     },
     {
       "path": "patches/codex-0.145.0-alpha.18-native-fable.patch",
-      "sha256": "a4383f537ae7706bbe4a976369d73c8339f32980fd969837691f3d282b9379b0",
+      "sha256": "f8ac21284b32ec59b1035bbbbb6671873c4294015023d746c7e001db2667a85e",
       "mode": "0444"
     },
     {
@@ -89,7 +89,7 @@
     },
     {
       "path": "provider/fable-responses-provider.mjs",
-      "sha256": "6bde780f666a74bd71d7659248ff52b4dd68f5563bea88f58798aa45ec6d884e",
+      "sha256": "be2355c15047db6232843c370b56bda6e2162c1389be7797f8fecdead7549a57",
       "mode": "0444"
     },
     {
@@ -99,17 +99,17 @@
     },
     {
       "path": "provider/interactive-pty.exp",
-      "sha256": "126a906a884517ac09f7ea2045cc7ee35f6a67ec9d0715edfe17947c183c1600",
+      "sha256": "d3bdb1e8743481c6f7127ff4433dc5b7ae44aba0933d31f671927b299f7fa634",
       "mode": "0555"
     },
     {
       "path": "provider/prompt-protocol.mjs",
-      "sha256": "c29939e07ed67ebaea40ce781517a2df6ff6925222ae8b7ffdf2d89b3686189d",
+      "sha256": "ab93daf046cabae70c6d5b0a84d10999eef0a6855332f9b56bee892ca8a95bf6",
       "mode": "0444"
     },
     {
       "path": "provider/provider-errors.mjs",
-      "sha256": "ea8d6659975d0c5c2033eca8b0a55382f23dad1a1d8ff43d956f5ecb6b5e915a",
+      "sha256": "6a85ccb38533c396193776c407b5dcf3661b777c6fc39ca2e248ec5aa33ee415",
       "mode": "0444"
     },
     {
@@ -119,22 +119,22 @@
     },
     {
       "path": "provider/response-replay.mjs",
-      "sha256": "12886ec3c4e882bd7f7b34e2b300e4e1a6b98169efb9bcec0209ee92546165a0",
+      "sha256": "7c810b564485217a08b54a00bbccbf22a5c85475befd014fc204049044dab248",
       "mode": "0444"
     },
     {
       "path": "provider/responses-wire.mjs",
-      "sha256": "e638b957fbb23e7b674dd89406a96fe64f4e40df3db999f5ba0b0c3bc6c704ad",
+      "sha256": "a2c6eb3c5c5cc04da238117440d1adf0b329b77cedb2d5894ec09539cde0f3b8",
       "mode": "0444"
     },
     {
       "path": "provider/thread-lane-state.mjs",
-      "sha256": "3c05a494898a82545c709c1bbd4becdc41cc85c3c9254bb3a60ee88f14afa4df",
+      "sha256": "841d5800c1a963b1d67b3bd9b1ed81c4f7fda0bdd7bf1a3a1a638460c94644b3",
       "mode": "0444"
     },
     {
       "path": "provider/transcript-reader.mjs",
-      "sha256": "fb1fe6e3416a04900383b8151021ff92558575aef37fb042b522d448c15028d9",
+      "sha256": "5b3ff62cf780fe3aa1848c9aa7660e65c627ffa46a4e7e6ffd6dda2286a5c2f0",
       "mode": "0444"
     },
     {
@@ -234,7 +234,7 @@
     },
     {
       "path": "scripts/update.sh",
-      "sha256": "c519ab86bb2eea3c2a3e4a4c7a3afc2fd893579b5467c4d4ab8461f49e6a430f",
+      "sha256": "102d89f443204ba150a6e0eeab4f688943a675e4ac0ad7e3ab24c12aaff4b8fa",
       "mode": "0555"
     },
     {

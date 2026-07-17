@@ -91,7 +91,7 @@ const { waitForTranscriptResult } = createTranscriptReader({
   resolvedModel,
   timeoutMs,
 });
-const { modelList, responsePayload, sendControlJson, sendJson, sendStream } = createResponsesWire(providerModel);
+const { modelList, responsePayload, sendControlJson, sendJson, sendStream, startStream } = createResponsesWire(providerModel);
 
 for (const directory of [path.dirname(logFile), runRoot, stateRoot, controlRoot]) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -111,6 +111,7 @@ const responseReplay = createResponseReplay({
   maximumFileBytes: maximumReplayFileBytes,
 });
 const {
+  assertProgressBoundary,
   committedInput,
   conversationCursor,
   lanes: threadState,
@@ -184,7 +185,7 @@ async function runFablePty(body, auth, lane, signal, workingDirectory) {
     "--safe-mode",
     "--strict-mcp-config",
     "--permission-mode",
-    "plan",
+    "dontAsk",
     "--tools",
     "",
     "--model",
@@ -424,6 +425,7 @@ async function bridgeToFable(body, signal, attestation) {
       };
   try {
     const result = await runFablePty(body, auth, lane, signal, attestation.workingDirectory);
+    assertProgressBoundary(existing, result.envelope);
     if (observedSteering.length) {
       await collaborationState.reconcileObservedSteering(
         key,
@@ -441,12 +443,16 @@ async function bridgeToFable(body, signal, attestation) {
       name: lane.name,
       createdAt: existing?.createdAt || new Date().toISOString(),
       lastUsedAt: new Date().toISOString(),
+      lastEnvelopeKind: result.envelope.kind,
+      progressCount: Number(existing?.progressCount || 0)
+        + (result.envelope.kind === "progress" ? 1 : 0),
       ...committedInput(body),
     };
     saveThreadState();
     await collaborationState.updateProvider(key, {
-      phase: result.envelope.kind === "tool_call" ? "waiting_on_tool" : "completed",
-      completed_at: result.envelope.kind === "tool_call" ? null : new Date().toISOString(),
+      phase: result.envelope.kind === "tool_call" ? "waiting_on_tool"
+        : result.envelope.kind === "progress" ? "reporting_progress" : "completed",
+      completed_at: result.envelope.kind === "final" ? new Date().toISOString() : null,
       last_activity_at: new Date().toISOString(),
       current_tool: result.envelope.kind === "tool_call" ? result.envelope.name : null,
       continuity: lane.continuity,
@@ -592,6 +598,7 @@ async function handleControlRequest(req, res, requestUrl) {
 
 const server = http.createServer(async (req, res) => {
   let key = null;
+  let liveStream = null;
   try {
     const requestUrl = new URL(req.url || "/", `http://${req.headers.host || "127.0.0.1"}`);
     if (shuttingDown) {
@@ -693,7 +700,7 @@ const server = http.createServer(async (req, res) => {
               activeRequests -= 1;
             }
           });
-          const payload = responsePayload(body, bridge.envelope, bridge.tokenUsage);
+          const payload = responsePayload(body, bridge.envelope, bridge.tokenUsage, liveStream?.responseId);
           writeLog({
             event: "completed",
             codexThreadId: bridge.threadId,
@@ -716,7 +723,8 @@ const server = http.createServer(async (req, res) => {
         } finally {
           releaseRequestCapacity();
         }
-      }, { signal: consumerController.signal });
+      }, { signal: consumerController.signal,
+        onProducerStart: body?.stream === true ? () => { liveStream = startStream(res, body); } : undefined });
       finished = true;
     } finally {
       activeControllers.delete(consumerController);
@@ -726,7 +734,8 @@ const server = http.createServer(async (req, res) => {
     if (replayResult.replayed) {
       writeLog({ event: "response_replayed", codexThreadId: key, replayIdentity, requestSha256 });
     }
-    if (body?.stream === true) sendStream(res, replayResult.payload);
+    if (liveStream) liveStream.finish(replayResult.payload);
+    else if (body?.stream === true) sendStream(res, replayResult.payload);
     else sendJson(res, 200, replayResult.payload);
   } catch (error) {
     const detail = typedError(error);
@@ -739,7 +748,9 @@ const server = http.createServer(async (req, res) => {
         failure: { code: detail.code, message: detail.message, retryable: detail.retryable },
       }).catch(() => {});
     }
-    if (!res.headersSent && !res.destroyed) {
+    if (liveStream && !res.destroyed) {
+      liveStream.fail(detail);
+    } else if (!res.headersSent && !res.destroyed) {
       sendJson(res, detail.status, {
         error: {
           type: "fable_native_error",
@@ -783,7 +794,6 @@ async function shutdown() {
   }
   process.exit(0);
 }
-
 process.once("SIGTERM", () => {
   void shutdown();
 });

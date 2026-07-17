@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { ProtocolViolationError } from "./provider-errors.mjs";
 
 function isPlainObject(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -100,5 +101,15 @@ export function createThreadLaneState(stateFile) {
     return { inputCount: input.length, inputHashChainSha256: inputHashChain(input) };
   }
 
-  return { committedInput, conversationCursor, lanes, save, threadKey };
+  function assertProgressBoundary(existing, envelope) {
+    if (envelope.kind !== "progress") return;
+    if (existing?.lastEnvelopeKind === "progress") throw new ProtocolViolationError(
+      "Fable returned consecutive progress updates without evidence or a tool boundary",
+    );
+    if (Number(existing?.progressCount || 0) >= 31) throw new ProtocolViolationError(
+      "Fable exceeded the bounded native progress-update budget",
+    );
+  }
+
+  return { assertProgressBoundary, committedInput, conversationCursor, lanes, save, threadKey };
 }

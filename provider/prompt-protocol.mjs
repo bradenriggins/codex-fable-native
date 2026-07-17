@@ -143,7 +143,12 @@ export function createPromptProtocol({ allowedToolNames, maximumPromptBytes, pro
       if (item?.type === "message") {
         const text = contentText(item.content);
         if (text.trim() && !isBootstrapMessage(item, text)) {
-          items.push({ type: "message", role: item.role || "user", text });
+          items.push({
+            type: "message",
+            role: item.role || "user",
+            ...(typeof item.phase === "string" ? { phase: item.phase } : {}),
+            text,
+          });
         }
         continue;
       }
@@ -213,6 +218,17 @@ ${begin}
 {"kind":"final","text":"your complete response"}
 ${end}
 
+For a concise, factual progress update when meaningful work remains:
+${begin}
+{"kind":"progress","text":"what you established and what you are doing next"}
+${end}
+
+Progress rules:
+- Progress becomes visible native Codex commentary and Codex will immediately resume this same Fable session.
+- Use progress for concrete phase changes or evidence established during nontrivial work, never as filler.
+- Never return progress twice consecutively. If the latest delegated item is assistant commentary, the next response must be one tool request or the final response.
+- Do not describe hidden reasoning. Report only observable activity, evidence, decisions, and next actions.
+
 For one Codex tool request:
 ${begin}
 {"kind":"tool_call","name":"one available tool name","arguments":{}}
@@ -222,7 +238,9 @@ Available Codex tools:
 ${JSON.stringify(tools)}
 
 Delegated conversation:
-${JSON.stringify(conversation)}`;
+${JSON.stringify(conversation)}
+
+The native envelope contract above is the active transport for this session, not a hypothetical tool protocol. Claude-side tools are intentionally unavailable; never substitute Claude commands for a Codex tool envelope. Return exactly one of the three marked envelope forms above now, with no preamble or trailing text. Its first line must be ${begin} and its last line must be ${end}.`;
     const promptBytes = Buffer.byteLength(prompt);
     if (promptBytes > maximumPromptBytes) {
       throw new InputTooLargeError(
@@ -249,6 +267,9 @@ ${JSON.stringify(conversation)}`;
     if (!isPlainObject(envelope)) throw new Error("Fable native envelope must be a JSON object");
     if (envelope?.kind === "final" && typeof envelope.text === "string" && envelope.text.trim()) {
       return { kind: "final", text: envelope.text.trim() };
+    }
+    if (envelope?.kind === "progress" && typeof envelope.text === "string" && envelope.text.trim()) {
+      return { kind: "progress", text: envelope.text.trim() };
     }
     if (envelope?.kind === "tool_call" && typeof envelope.name === "string" && allowedTools.has(envelope.name)) {
       let argumentsValue = envelope.arguments;

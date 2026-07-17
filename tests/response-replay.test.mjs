@@ -72,6 +72,34 @@ test("concurrent duplicates are single-flight", async (t) => {
   assert.deepEqual(results.map((result) => result.replayed), [false, true]);
 });
 
+test("only the producer consumer receives the live-start callback", async (t) => {
+  const { replay } = replayFixture(t);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const digest = canonicalRequestDigest({ input: ["live start"] });
+  const starts = [];
+  const produce = async () => {
+    await gate;
+    return { id: "live-start", status: "completed" };
+  };
+
+  const leader = replay.execute("thread:live-start", digest, produce, {
+    onProducerStart: () => starts.push("leader"),
+  });
+  const follower = replay.execute("thread:live-start", digest, produce, {
+    onProducerStart: () => starts.push("follower"),
+  });
+  assert.deepEqual(starts, ["leader"]);
+  release();
+  await Promise.all([leader, follower]);
+
+  const replayed = await replay.execute("thread:live-start", digest, produce, {
+    onProducerStart: () => starts.push("replay"),
+  });
+  assert.equal(replayed.replayed, true);
+  assert.deepEqual(starts, ["leader"]);
+});
+
 test("leader cancellation releases only its consumer while a follower completes", async (t) => {
   const { replay } = replayFixture(t);
   const leaderController = new AbortController();

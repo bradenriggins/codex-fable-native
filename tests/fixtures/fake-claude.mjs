@@ -34,10 +34,12 @@ const resumeFlag = args.indexOf("--resume");
 const sessionId = sessionFlag >= 0 ? args[sessionFlag + 1] : args[resumeFlag + 1];
 if (!sessionId) process.exit(64);
 
+if (process.stdin.isTTY) process.stdin.setRawMode(true);
 process.stdout.write("\n$");
 let prompt = "";
 let completed = false;
 let timer;
+let pasteRendered = false;
 const delayFile = path.join(home, "fake-claude-delay-ms");
 const responseDelayMs = fs.existsSync(delayFile) ? Number(fs.readFileSync(delayFile, "utf8").trim()) : 30;
 
@@ -57,7 +59,17 @@ function writeTranscript() {
   );
   const project = path.join(home, ".claude", "projects", "fake");
   fs.mkdirSync(project, { recursive: true, mode: 0o700 });
-  const text = `FABLE_NATIVE_RESPONSE_BEGIN:${requestId}\n${JSON.stringify({ kind: "final", text: "fake native Fable response" })}\nFABLE_NATIVE_RESPONSE_END:${requestId}`;
+  const envelopesFile = path.join(home, "fake-claude-envelopes.json");
+  const responseIndexFile = path.join(home, "fake-claude-response-index");
+  const responseIndex = fs.existsSync(responseIndexFile)
+    ? Number(fs.readFileSync(responseIndexFile, "utf8").trim())
+    : 0;
+  const configuredEnvelopes = fs.existsSync(envelopesFile)
+    ? JSON.parse(fs.readFileSync(envelopesFile, "utf8"))
+    : [];
+  const envelope = configuredEnvelopes[responseIndex] || { kind: "final", text: "fake native Fable response" };
+  fs.writeFileSync(responseIndexFile, `${responseIndex + 1}\n`, { mode: 0o600 });
+  const text = `FABLE_NATIVE_RESPONSE_BEGIN:${requestId}\n${JSON.stringify(envelope)}\nFABLE_NATIVE_RESPONSE_END:${requestId}`;
   const record = {
     type: "assistant",
     message: {
@@ -72,6 +84,11 @@ function writeTranscript() {
 
 process.stdin.on("data", (chunk) => {
   prompt += chunk.toString("utf8");
+  if (!pasteRendered && prompt.includes("\u001b[201~")) {
+    pasteRendered = true;
+    process.stdout.write("[Pasted text #1 +1 lines]");
+  }
+  if (!prompt.includes("\r")) return;
   clearTimeout(timer);
   timer = setTimeout(writeTranscript, Number.isFinite(responseDelayMs) ? responseDelayMs : 30);
 });

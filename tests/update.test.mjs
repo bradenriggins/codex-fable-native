@@ -52,6 +52,7 @@ function setup(t, options = {}) {
     highestSerial = 1,
     highestManifestSha = "a".repeat(64),
     bootstrapFailures = 0,
+    supervisorDisabled = false,
   } = options;
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fable-update-")));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -173,6 +174,8 @@ exit 0
   const launchctl = path.join(home, "launchctl");
   fs.mkdirSync(path.join(launchctlState, "jobs"), { recursive: true });
   fs.mkdirSync(path.join(launchctlState, "env"), { recursive: true });
+  fs.mkdirSync(path.join(launchctlState, "disabled"), { recursive: true });
+  if (supervisorDisabled) fs.writeFileSync(path.join(launchctlState, "disabled/com.local.codex.fable-native-supervisor"), "");
   fs.writeFileSync(path.join(launchctlState, "bootstrap-failures"), String(bootstrapFailures));
   executable(launchctl, `
 state="$FABLE_FAKE_LAUNCHCTL_STATE"
@@ -191,17 +194,34 @@ case "$1" in
     label=\${2##*/}
     [ -f "$state/jobs/$label" ]
     ;;
+  print-disabled)
+    printf '%s\n' 'disabled services = {'
+    for disabled in "$state/disabled/"*; do
+      [ -f "$disabled" ] || continue
+      printf '\t"%s" => disabled\n' "$(basename "$disabled")"
+    done
+    printf '%s\n' '}'
+    ;;
+  enable)
+    label=\${2##*/}
+    /bin/rm -f "$state/disabled/$label"
+    ;;
+  disable)
+    label=\${2##*/}
+    : > "$state/disabled/$label"
+    ;;
   bootout)
     label=\${2##*/}
     /bin/rm -f "$state/jobs/$label"
     ;;
   bootstrap)
+    label=\$(basename "$3" .plist)
+    [ ! -f "$state/disabled/$label" ] || exit 5
     failures=$(/bin/cat "$state/bootstrap-failures")
     if [ "$failures" -gt 0 ]; then
       printf '%s' "$((failures - 1))" > "$state/bootstrap-failures"
       exit 5
     fi
-    label=\$(basename "$3" .plist)
     : > "$state/jobs/$label"
     ;;
   *) exit 64 ;;
@@ -324,6 +344,27 @@ test("update retries transient launchd bootstrap failures", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(f.launchctlState, "bootstrap-failures"), "utf8"), "0");
   assert.match(fs.readlinkSync(path.join(f.root, "current")), /^releases\/2-/);
+});
+
+test("update enables a persistently disabled supervisor before bootstrap", (t) => {
+  const f = setup(t, { supervisorDisabled: true });
+  const disabled = path.join(f.launchctlState, "disabled/com.local.codex.fable-native-supervisor");
+  assert.equal(fs.existsSync(disabled), true);
+
+  const result = run(f);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.existsSync(disabled), false);
+  assert.equal(fs.existsSync(path.join(f.launchctlState, "jobs/com.local.codex.fable-native-supervisor")), true);
+});
+
+test("failed activation restores a persistently disabled supervisor", (t) => {
+  const f = setup(t, { healthExit: 9, supervisorDisabled: true });
+  const disabled = path.join(f.launchctlState, "disabled/com.local.codex.fable-native-supervisor");
+
+  const result = run(f);
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.existsSync(disabled), true);
+  assert.equal(fs.existsSync(path.join(f.launchctlState, "jobs/com.local.codex.fable-native-supervisor")), false);
 });
 
 test("retry refuses a mutated immutable release left by a transient failure", (t) => {

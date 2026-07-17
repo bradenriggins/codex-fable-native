@@ -281,7 +281,7 @@ export function createResponseReplay({
     });
   }
 
-  async function execute(identity, requestSha256, producer, { signal } = {}) {
+  async function execute(identity, requestSha256, producer, { signal, onProducerStart } = {}) {
     if (typeof identity !== "string" || !identity || identity.length > 512) {
       throw replayError("response replay identity is missing or invalid", "response_identity_invalid", 422);
     }
@@ -315,6 +315,14 @@ export function createResponseReplay({
       promise: null,
     };
     inFlight.set(identity, created);
+    try {
+      onProducerStart?.();
+    } catch (error) {
+      reservations -= 1;
+      inFlight.delete(identity);
+      controller.abort(error);
+      throw error;
+    }
     created.promise = Promise.resolve()
       .then(() => producer(controller.signal))
       .then((payload) => {

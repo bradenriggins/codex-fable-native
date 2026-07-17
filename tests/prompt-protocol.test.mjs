@@ -104,3 +104,28 @@ test("workspace attestation rejects multiple roots and non-canonical aliases", (
     /absolute canonical path/,
   );
 });
+
+test("native protocol accepts explicit progress and preserves commentary phase", (t) => {
+  const { workspace, protocol } = fixture(t);
+  const requestId = "11111111-1111-4111-8111-111111111111";
+  const progressText = `FABLE_NATIVE_RESPONSE_BEGIN:${requestId}\n${JSON.stringify({
+    kind: "progress",
+    text: "Pinned the relevant source; checking the failure path next.",
+  })}\nFABLE_NATIVE_RESPONSE_END:${requestId}`;
+  assert.deepEqual(protocol.extractEnvelope(progressText, requestId, new Set()), {
+    kind: "progress",
+    text: "Pinned the relevant source; checking the failure path next.",
+  });
+
+  const prompt = protocol.requestPrompt(body(workspace, {
+    input: [{
+      type: "message",
+      role: "assistant",
+      phase: "commentary",
+      content: "Pinned the relevant source.",
+    }],
+  }), requestId, 0);
+  assert.match(prompt, /"phase":"commentary"/);
+  assert.match(prompt, /Never return progress twice consecutively/);
+  assert.match(prompt, /Do not describe hidden reasoning/);
+});

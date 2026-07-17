@@ -313,6 +313,9 @@ test("provider authenticates loopback clients and completes durable native colla
     .map((line) => JSON.parse(line));
   assert.ok(argvLines.some((args) => args.includes("--session-id")));
   assert.ok(argvLines.some((args) => args.includes("--resume")));
+  const sessionArgv = argvLines.filter((args) => args.includes("--session-id") || args.includes("--resume"));
+  assert.equal(sessionArgv.every((args) => args[args.indexOf("--permission-mode") + 1] === "dontAsk"), true);
+  assert.equal(sessionArgv.every((args) => args[args.indexOf("--tools") + 1] === ""), true);
   assert.equal(argvLines.flat().some((argument) => argument.includes("private-user-sentinel")), false);
   assert.equal(argvLines.flat().some((argument) => argument.includes("FABLE_NATIVE_RESPONSE_BEGIN")), false);
 
@@ -343,6 +346,13 @@ async function launchProvider(t, options = {}) {
   }
   if (options.responseDelayMs !== undefined) {
     fs.writeFileSync(path.join(home, "fake-claude-delay-ms"), `${options.responseDelayMs}\n`, { mode: 0o600 });
+  }
+  if (options.responseEnvelopes !== undefined) {
+    fs.writeFileSync(
+      path.join(home, "fake-claude-envelopes.json"),
+      `${JSON.stringify(options.responseEnvelopes)}\n`,
+      { mode: 0o600 },
+    );
   }
   if (options.malformedThreadState) {
     const stateDirectory = path.join(providerRoot, "state");
@@ -474,8 +484,219 @@ test("streaming responses use the Codex Responses SSE contract through completio
     .find((line) => line.startsWith("data: ") && line.includes('"type":"response.completed"'));
   assert.ok(completedLine);
   const completed = JSON.parse(completedLine.slice("data: ".length));
-  assert.equal(completed.response.output[0].content[0].text, "fake native Fable response");
+  assert.equal(completed.response.output[0].type, "reasoning");
+  assert.equal(completed.response.output[0].summary[0].text, "Starting the native Fable session.");
+  assert.equal(completed.response.output[1].type, "message");
+  assert.equal(completed.response.output[1].content[0].text, "fake native Fable response");
   assert.deepEqual(completed.response.usage, { input_tokens: 10, output_tokens: 5, total_tokens: 15 });
+});
+
+test("streaming responses expose native progress before Fable completes", { timeout: 30_000 }, async (t) => {
+  const responseDelayMs = 1_500;
+  const fixture = await launchProvider(t, { responseDelayMs });
+  const threadId = "live-streaming-progress-thread";
+  const registration = await request(fixture.baseUrl, fixture.token, "/control/register", {
+    method: "POST",
+    body: JSON.stringify({
+      thread_id: threadId,
+      task_name: "live streaming progress",
+      operation_id: operationId("register-live-stream"),
+    }),
+  });
+  assert.equal(registration.status, 200, await registration.text());
+
+  const startedAt = performance.now();
+  const response = await request(fixture.baseUrl, fixture.token, "/v1/responses", {
+    method: "POST",
+    body: JSON.stringify({
+      model: "fable-native",
+      stream: true,
+      client_metadata: { thread_id: threadId },
+      input: [{ type: "message", role: "user", content: "prove progress arrives before completion" }],
+      tools: [],
+    }),
+  });
+  const headersAt = performance.now();
+  assert.equal(response.status, 200, fixture.output());
+  assert.ok(headersAt - startedAt < 1_000, `stream headers arrived after ${Math.round(headersAt - startedAt)}ms`);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let prefix = "";
+  while (!prefix.includes("Starting the native Fable session")) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false, prefix);
+    prefix += decoder.decode(value, { stream: true });
+  }
+  const progressAt = performance.now();
+  assert.ok(progressAt - startedAt < 1_000, `progress arrived after ${Math.round(progressAt - startedAt)}ms`);
+  assert.match(prefix, /Starting the native Fable session/);
+  assert.doesNotMatch(prefix, /event: response\.completed\n/);
+
+  let remainder = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    remainder += decoder.decode(value, { stream: true });
+  }
+  remainder += decoder.decode();
+  const stream = prefix + remainder;
+  assert.match(stream, /event: response\.output_text\.delta\n/);
+  assert.match(stream, /event: response\.completed\n/);
+  assert.match(stream, /data: \[DONE\]\n\n$/);
+  assert.ok(performance.now() - startedAt >= responseDelayMs);
+});
+
+test("Fable-authored progress becomes native commentary and resumes to a final answer", { timeout: 30_000 }, async (t) => {
+  const progressText = "Pinned the source boundary; checking the replay path next.";
+  const fixture = await launchProvider(t, {
+    responseEnvelopes: [
+      { kind: "progress", text: progressText },
+      { kind: "final", text: "Replay path verified." },
+    ],
+  });
+  const threadId = "progress-continuation-thread";
+  assert.equal((await request(fixture.baseUrl, fixture.token, "/control/register", {
+    method: "POST",
+    body: JSON.stringify({
+      thread_id: threadId,
+      task_name: "progress continuation",
+      operation_id: operationId("register-progress"),
+    }),
+  })).status, 200);
+
+  const initialInput = [{ type: "message", role: "user", content: "verify the replay path" }];
+  const progressResponse = await request(fixture.baseUrl, fixture.token, "/v1/responses", {
+    method: "POST",
+    body: JSON.stringify({
+      model: "fable-native",
+      client_metadata: { thread_id: threadId },
+      input: initialInput,
+      tools: [],
+    }),
+  });
+  const progressPayload = await progressResponse.json();
+  assert.equal(progressResponse.status, 200, fixture.output());
+  assert.equal(progressPayload.output[0].phase, "commentary");
+  assert.equal(progressPayload.output[0].content[0].text, progressText);
+  assert.equal(progressPayload.end_turn, false);
+
+  const finalResponse = await request(fixture.baseUrl, fixture.token, "/v1/responses", {
+    method: "POST",
+    body: JSON.stringify({
+      model: "fable-native",
+      client_metadata: { thread_id: threadId },
+      input: [
+        ...initialInput,
+        { type: "message", role: "assistant", phase: "commentary", content: progressText },
+      ],
+      tools: [],
+    }),
+  });
+  const finalPayload = await finalResponse.json();
+  assert.equal(finalResponse.status, 200, fixture.output());
+  assert.equal(finalPayload.output[0].phase, "final_answer");
+  assert.equal(finalPayload.output[0].content[0].text, "Replay path verified.");
+  assert.equal(finalPayload.end_turn, true);
+
+  const argv = fs.readFileSync(path.join(fixture.home, "fake-claude-argv.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.ok(argv.some((entry) => entry.includes("--session-id")));
+  assert.ok(argv.some((entry) => entry.includes("--resume")));
+  const prompts = fs.readFileSync(path.join(fixture.home, "fake-claude-prompts.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line).prompt);
+  assert.match(prompts[1], /"phase":"commentary"/);
+});
+
+test("typed provider failures remain valid native SSE after streaming begins", { timeout: 30_000 }, async (t) => {
+  const fixture = await launchProvider(t, {
+    authResponse: `${JSON.stringify({
+      loggedIn: false,
+      authMethod: "none",
+      subscriptionType: null,
+      apiProvider: "firstParty",
+      apiKey: null,
+    })}\n`,
+  });
+  const threadId = "streamed-failure-thread";
+  assert.equal((await request(fixture.baseUrl, fixture.token, "/control/register", {
+    method: "POST",
+    body: JSON.stringify({
+      thread_id: threadId,
+      task_name: "streamed failure",
+      operation_id: operationId("register-streamed-failure"),
+    }),
+  })).status, 200);
+
+  const response = await request(fixture.baseUrl, fixture.token, "/v1/responses", {
+    method: "POST",
+    body: JSON.stringify({
+      model: "fable-native",
+      stream: true,
+      client_metadata: { thread_id: threadId },
+      input: [{ type: "message", role: "user", content: "prove typed streamed failure" }],
+      tools: [],
+    }),
+  });
+  const stream = await response.text();
+  assert.equal(response.status, 200, fixture.output());
+  assert.match(response.headers.get("content-type") || "", /^text\/event-stream\b/);
+  assert.match(stream, /event: response\.created\n/);
+  assert.match(stream, /event: response\.failed\n/);
+  assert.match(stream, /"code":"auth_failed"/);
+  assert.doesNotMatch(stream, /event: response\.completed\n/);
+  assert.match(stream, /data: \[DONE\]\n\n$/);
+});
+
+test("native progress is bounded and cannot repeat without a tool boundary", { timeout: 30_000 }, async (t) => {
+  const fixture = await launchProvider(t, {
+    responseEnvelopes: [
+      { kind: "progress", text: "Established the first phase." },
+      { kind: "progress", text: "Unbounded filler must be rejected." },
+    ],
+  });
+  const threadId = "bounded-progress-thread";
+  assert.equal((await request(fixture.baseUrl, fixture.token, "/control/register", {
+    method: "POST",
+    body: JSON.stringify({
+      thread_id: threadId,
+      task_name: "bounded progress",
+      operation_id: operationId("register-bounded-progress"),
+    }),
+  })).status, 200);
+  const initialInput = [{ type: "message", role: "user", content: "bounded work" }];
+  const first = await request(fixture.baseUrl, fixture.token, "/v1/responses", {
+    method: "POST",
+    body: JSON.stringify({
+      model: "fable-native",
+      client_metadata: { thread_id: threadId },
+      input: initialInput,
+      tools: [],
+    }),
+  });
+  assert.equal(first.status, 200, fixture.output());
+  assert.equal((await first.json()).end_turn, false);
+
+  const second = await request(fixture.baseUrl, fixture.token, "/v1/responses", {
+    method: "POST",
+    body: JSON.stringify({
+      model: "fable-native",
+      client_metadata: { thread_id: threadId },
+      input: [
+        ...initialInput,
+        { type: "message", role: "assistant", phase: "commentary", content: "Established the first phase." },
+      ],
+      tools: [],
+    }),
+  });
+  const failure = await second.json();
+  assert.equal(second.status, 502, fixture.output());
+  assert.equal(failure.error.code, "protocol_violation");
+  assert.match(failure.error.message, /consecutive progress updates/);
 });
 
 test("response retries are durable, single-flight, and conflict on identity reuse", { timeout: 30_000 }, async (t) => {

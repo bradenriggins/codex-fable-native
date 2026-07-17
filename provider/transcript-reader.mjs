@@ -1,6 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { BridgeAbortError, ModelDriftError, ProviderTimeoutError } from "./provider-errors.mjs";
+import {
+  BridgeAbortError,
+  ModelDriftError,
+  ProtocolViolationError,
+  ProviderTimeoutError,
+} from "./provider-errors.mjs";
 
 const completedResponseMarker = /FABLE_NATIVE_RESPONSE_END:[0-9a-f-]{36}/;
 
@@ -122,7 +127,27 @@ export function createTranscriptReader({
         break;
       }
     }
-    if (responseEnd < 0) return null;
+    if (responseEnd < 0) {
+      let responseStart = 0;
+      for (let index = reader.records.length - 1; index >= 0; index -= 1) {
+        if (completedResponseMarker.test(recordText(reader.records[index].record))) {
+          responseStart = index + 1;
+          break;
+        }
+      }
+      const completedWithoutEnvelope = reader.records
+        .slice(responseStart)
+        .some(({ record }) => (
+          record?.message?.stop_reason === "end_turn"
+          && recordText(record).trim().length > 0
+        ));
+      if (completedWithoutEnvelope) {
+        throw new ProtocolViolationError(
+          `Fable ended the turn without the required native response envelope for ${requestId}`,
+        );
+      }
+      return null;
+    }
     let responseStart = 0;
     for (let index = responseEnd - 1; index >= 0; index -= 1) {
       if (completedResponseMarker.test(recordText(reader.records[index].record))) {

@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index c43d29ce3c49c3302cd5193f661dd3ec0b4ab587..7bfe3dea1a09ca6672a0d87581f9734af99d0a0a 100644
+index c43d29ce3..7bfe3dea1 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -394,7 +394,7 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
@@ -1165,7 +1165,7 @@ index c43d29ce3c49c3302cd5193f661dd3ec0b4ab587..7bfe3dea1a09ca6672a0d87581f9734a
   "anyhow",
   "codex-login",
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 04d59c24abf40dcac432b9370a77f99fb8d2de46..1c8db7d4f34b4f7cd0a560f40a2204dc4c6bcc5c 100644
+index 04d59c24a..1c8db7d4f 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -242,6 +242,10 @@ enum DebugSubcommand {
@@ -1192,7 +1192,7 @@ index 04d59c24abf40dcac432b9370a77f99fb8d2de46..1c8db7d4f34b4f7cd0a560f40a2204dc
          Some(Subcommand::Execpolicy(ExecpolicyCommand { sub })) => match sub {
              ExecpolicySubcommand::Check(cmd) => {
 diff --git a/codex-rs/core/Cargo.toml b/codex-rs/core/Cargo.toml
-index de9d118e9cc7ad6914748033880c6ac70f64a3bc..f58fbf33a498f7b5fa654a18219b988b5bb8d971 100644
+index de9d118e9..f58fbf33a 100644
 --- a/codex-rs/core/Cargo.toml
 +++ b/codex-rs/core/Cargo.toml
 @@ -102,6 +102,7 @@ rmcp = { workspace = true, default-features = false, features = [
@@ -1204,10 +1204,35 @@ index de9d118e9cc7ad6914748033880c6ac70f64a3bc..f58fbf33a498f7b5fa654a18219b988b
  similar = { workspace = true }
  tempfile = { workspace = true }
 diff --git a/codex-rs/core/src/agent/control.rs b/codex-rs/core/src/agent/control.rs
-index 2c944ad7f6eb69fdc7362e78375707381d4be9fe..3a5d0d29381e1d97c783c0857cfc70aba45458af 100644
+index 2c944ad7f..a434af9ac 100644
 --- a/codex-rs/core/src/agent/control.rs
 +++ b/codex-rs/core/src/agent/control.rs
-@@ -275,6 +275,33 @@ impl AgentControl {
+@@ -261,6 +261,24 @@ impl AgentControl {
+         thread.agent_status().await
+     }
+ 
++    pub(crate) async fn get_agent_rollout_path(
++        &self,
++        agent_id: ThreadId,
++    ) -> CodexResult<Option<std::path::PathBuf>> {
++        let state = self.upgrade()?;
++        if let Ok(thread) = state.get_thread(agent_id).await {
++            return Ok(thread.rollout_path());
++        }
++        let stored_thread = state
++            .read_stored_thread(ReadThreadParams {
++                thread_id: agent_id,
++                include_archived: true,
++                include_history: false,
++            })
++            .await?;
++        Ok(stored_thread.rollout_path)
++    }
++
+     pub(crate) fn register_session_root(
+         &self,
+         current_thread_id: ThreadId,
+@@ -275,6 +293,33 @@ impl AgentControl {
          self.state.agent_metadata_for_thread(agent_id)
      }
  
@@ -1242,7 +1267,7 @@ index 2c944ad7f6eb69fdc7362e78375707381d4be9fe..3a5d0d29381e1d97c783c0857cfc70ab
          self.state
              .agent_metadata_for_thread(agent_id)
 diff --git a/codex-rs/core/src/agent/control/legacy.rs b/codex-rs/core/src/agent/control/legacy.rs
-index 9264833cbb574a64ffaef73b92aa525a1d4d5423..40cca0100b05e7f319292e8dac9c9eff21da678d 100644
+index 9264833cb..40cca0100 100644
 --- a/codex-rs/core/src/agent/control/legacy.rs
 +++ b/codex-rs/core/src/agent/control/legacy.rs
 @@ -27,8 +27,22 @@ impl AgentControl {
@@ -1270,7 +1295,7 @@ index 9264833cbb574a64ffaef73b92aa525a1d4d5423..40cca0100b05e7f319292e8dac9c9eff
              Ok(thread) => {
                  if !thread.config_snapshot().await.ephemeral
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 2b22f37c1cc3863a7ff44732ad9c9b1a2d1f9fb0..80b11aa46a8faed657f72089ddd9eadf81da0dbf 100644
+index 2b22f37c1..80b11aa46 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
 @@ -13,6 +13,7 @@ use codex_protocol::config_types::ApprovalsReviewer;
@@ -1291,7 +1316,7 @@ index 2b22f37c1cc3863a7ff44732ad9c9b1a2d1f9fb0..80b11aa46a8faed657f72089ddd9eadf
      pub active_permission_profile: Option<ActivePermissionProfile>,
      pub environments: TurnEnvironmentSelections,
 diff --git a/codex-rs/core/src/exec_env.rs b/codex-rs/core/src/exec_env.rs
-index f33061698b2dd90e537603351082c44298293fb0..4bf0e5f546847aac3c46e02975c9b0751aaac6ae 100644
+index f33061698..4bf0e5f54 100644
 --- a/codex-rs/core/src/exec_env.rs
 +++ b/codex-rs/core/src/exec_env.rs
 @@ -11,6 +11,18 @@ pub use codex_protocol::shell_environment::CODEX_THREAD_ID_ENV_VAR;
@@ -1347,7 +1372,7 @@ index f33061698b2dd90e537603351082c44298293fb0..4bf0e5f546847aac3c46e02975c9b075
  
  #[cfg(test)]
 diff --git a/codex-rs/core/src/exec_env_tests.rs b/codex-rs/core/src/exec_env_tests.rs
-index 73c0944c1418872b509b4ccc52c2e9b3df077582..b422877a13dde19565b07ff3fa56c90c3669422f 100644
+index 73c0944c1..b422877a1 100644
 --- a/codex-rs/core/src/exec_env_tests.rs
 +++ b/codex-rs/core/src/exec_env_tests.rs
 @@ -87,6 +87,29 @@ fn test_core_inherit_defaults_keep_sensitive_vars() {
@@ -1381,7 +1406,7 @@ index 73c0944c1418872b509b4ccc52c2e9b3df077582..b422877a13dde19565b07ff3fa56c90c
  fn test_core_inherit_with_default_excludes_enabled() {
      let vars = make_vars(&[
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 552c03803df9d617f0029a2a54e12a6f5277f34c..7ddd49ba9fede9501b81d4bfd48c6018e2cadfb0 100644
+index 552c03803..7ddd49ba9 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -291,9 +291,28 @@ pub async fn inter_agent_communication(
@@ -1414,7 +1439,7 @@ index 552c03803df9d617f0029a2a54e12a6f5277f34c..7ddd49ba9fede9501b81d4bfd48c6018
      if trigger_turn {
          sess.maybe_start_turn_for_pending_work_with_sub_id(sub_id)
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index d931a136c62243b2fff4eee96f347caa384cfa81..82f9b45e8e0f3ae39b42e9852f696f6d5b711e0d 100644
+index d931a136c..82f9b45e8 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -197,6 +197,15 @@ impl SessionConfiguration {
@@ -1497,7 +1522,7 @@ index d931a136c62243b2fff4eee96f347caa384cfa81..82f9b45e8e0f3ae39b42e9852f696f6d
      pub(crate) client_name: Option<String>,
      pub(crate) client_version: Option<String>,
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 36930606ab32e554a85c18e79ac500de21678f27..68039c10dc2e913aeac8b9e3ce42e051a74b324d 100644
+index 36930606a..68039c10d 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
 @@ -533,6 +533,9 @@ async fn build_skills_and_plugins(
@@ -1530,7 +1555,7 @@ index 36930606ab32e554a85c18e79ac500de21678f27..68039c10dc2e913aeac8b9e3ce42e051
          .mcp_tools()
          .or_cancel(cancellation_token)
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 7bbbb9efe62d2b7cfa911f84dd4b86b7ab063fe2..8afad61b5f8357b4ae36697598f1318687f3c02c 100644
+index 7bbbb9efe..8afad61b5 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -110,6 +110,16 @@ fn should_use_test_thread_manager_behavior() -> bool {
@@ -1654,7 +1679,7 @@ index 7bbbb9efe62d2b7cfa911f84dd4b86b7ab063fe2..8afad61b5f8357b4ae36697598f13186
              requested_history_mode: history_mode,
              session_source,
 diff --git a/codex-rs/core/src/thread_manager_tests.rs b/codex-rs/core/src/thread_manager_tests.rs
-index df2f00e839ebf0a6876fe10dad561cd444605406..00fe7c4a0414c74a5c25147096528594cfa7f46f 100644
+index df2f00e83..7ee7a647d 100644
 --- a/codex-rs/core/src/thread_manager_tests.rs
 +++ b/codex-rs/core/src/thread_manager_tests.rs
 @@ -9,6 +9,8 @@ use crate::session::tests::make_session_and_context;
@@ -1684,7 +1709,7 @@ index df2f00e839ebf0a6876fe10dad561cd444605406..00fe7c4a0414c74a5c25147096528594
  use codex_protocol::protocol::ThreadSource;
  use codex_protocol::protocol::TurnStartedEvent;
  use codex_protocol::protocol::UserMessageEvent;
-@@ -32,12 +38,379 @@ use core_test_support::PathBufExt;
+@@ -32,12 +38,383 @@ use core_test_support::PathBufExt;
  use core_test_support::PathExt;
  use core_test_support::responses::mount_models_once;
  use pretty_assertions::assert_eq;
@@ -1848,13 +1873,17 @@ index df2f00e839ebf0a6876fe10dad561cd444605406..00fe7c4a0414c74a5c25147096528594
 +        .await
 +        .expect("native Fable resume should succeed");
 +
++    let canonical_cwd = AbsolutePathBuf::try_from(
++        dunce::canonicalize(config.cwd.as_path()).expect("canonical native Fable cwd"),
++    )
++    .expect("absolute native Fable cwd");
 +    let before = resumed.thread.config_snapshot().await;
-+    assert_eq!(before.cwd(), &config.cwd);
-+    assert_eq!(before.workspace_roots, vec![config.cwd.clone()]);
++    assert_eq!(before.cwd(), &canonical_cwd);
++    assert_eq!(before.workspace_roots, vec![canonical_cwd.clone()]);
 +    assert_eq!(before.environment_selections().len(), 1);
 +    assert_eq!(
 +        before.environment_selections()[0].workspace_roots,
-+        vec![PathUri::from_abs_path(&config.cwd)]
++        vec![PathUri::from_abs_path(&canonical_cwd)]
 +    );
 +    assert_eq!(before.approval_policy, AskForApproval::Never);
 +    assert_eq!(
@@ -2065,7 +2094,7 @@ index df2f00e839ebf0a6876fe10dad561cd444605406..00fe7c4a0414c74a5c25147096528594
      root_thread_id: ThreadId,
      descendant_thread_ids: Vec<ThreadId>,
 diff --git a/codex-rs/core/src/tools/handlers/mod.rs b/codex-rs/core/src/tools/handlers/mod.rs
-index 29ad1729793f2d611f0b6a01369e6761183c2141..d0eaad6fb31665da1c97aaedc783d1a505f92787 100644
+index 29ad17297..d0eaad6fb 100644
 --- a/codex-rs/core/src/tools/handlers/mod.rs
 +++ b/codex-rs/core/src/tools/handlers/mod.rs
 @@ -14,6 +14,7 @@ mod mcp_resource;
@@ -2077,7 +2106,7 @@ index 29ad1729793f2d611f0b6a01369e6761183c2141..d0eaad6fb31665da1c97aaedc783d1a5
  pub(crate) mod multi_agents_v2;
  mod new_context_window;
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents.rs b/codex-rs/core/src/tools/handlers/multi_agents.rs
-index 87afc2b7cffac4b1d25363af8e6f29c3016fa8e4..6419c9bdb3cb3dda940f31451dc2d0e42eae072a 100644
+index 87afc2b7c..6419c9bdb 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents.rs
 @@ -57,6 +57,23 @@ pub(crate) fn parse_agent_id_targets(
@@ -2105,7 +2134,7 @@ index 87afc2b7cffac4b1d25363af8e6f29c3016fa8e4..6419c9bdb3cb3dda940f31451dc2d0e4
      search_text: &str,
      spec: codex_tools::ToolSpec,
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents/resume_agent.rs b/codex-rs/core/src/tools/handlers/multi_agents/resume_agent.rs
-index 8e97b2afbd8c4c438cf3ad09fc575b6b5abf15b0..295b1c523842af907888f4c3e418eb29b865f6bc 100644
+index 8e97b2afb..295b1c523 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents/resume_agent.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents/resume_agent.rs
 @@ -56,6 +56,7 @@ async fn handle_resume_agent(
@@ -2117,7 +2146,7 @@ index 8e97b2afbd8c4c438cf3ad09fc575b6b5abf15b0..295b1c523842af907888f4c3e418eb29
      session
          .emit_turn_item_started(
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs b/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
-index 649eaf1ce0ef57ea37baba24cd0fbbad4f47172f..b55e39470cf469a8ec36956500bab17b0ca36a52 100644
+index 649eaf1ce..b55e39470 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
 @@ -42,6 +42,7 @@ impl Handler {
@@ -2129,7 +2158,7 @@ index 649eaf1ce0ef57ea37baba24cd0fbbad4f47172f..b55e39470cf469a8ec36956500bab17b
          let receiver_agent = session
              .services
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs b/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs
-index 24983cb0834a3ee7abd0fa4b76612d77824892f4..6821757e9d90e0f7f9354bc613ace8a36822bb5e 100644
+index 24983cb08..6821757e9 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs
 @@ -59,6 +59,12 @@ async fn handle_spawn_agent(
@@ -2147,10 +2176,10 @@ index 24983cb0834a3ee7abd0fa4b76612d77824892f4..6821757e9d90e0f7f9354bc613ace8a3
      let session_source = turn.session_source.clone();
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_fable_spec.rs b/codex-rs/core/src/tools/handlers/multi_agents_fable_spec.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cdf5088c91fb10f02fbfa00135030a911d0359ab
+index 000000000..1dacb51cc
 --- /dev/null
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_fable_spec.rs
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,402 @@
 +use crate::tools::handlers::multi_agents_spec::agent_previous_status_output_schema;
 +use codex_tools::JsonSchema;
 +use codex_tools::ResponsesApiTool;
@@ -2237,7 +2266,7 @@ index 0000000000000000000000000000000000000000..cdf5088c91fb10f02fbfa00135030a91
 +pub fn create_inspect_fable_tool() -> ToolSpec {
 +    fable_function_tool(
 +        "inspect_fable",
-+        "Inspect one native Fable child. Ledger pages are oldest-first and return pagination.next_cursor; pass it back as cursor until null. Set artifact_id instead to retrieve one bounded artifact body and diff. Returns native lifecycle state plus provider phase, timestamps, token use, checkpoints, steering acknowledgements, source drift, findings, dispositions, artifacts, and typed failures.",
++        "Inspect one native Fable child. Provider ledger pages and canonical native-activity pages are independently cursor-paginated. Set artifact_id instead to retrieve one bounded artifact body and diff. Returns the same persisted child activity used by native transcript reconstruction plus provider lifecycle, checkpoints, steering, sources, findings, dispositions, artifacts, and typed failures.",
 +        BTreeMap::from([
 +            (
 +                "target".to_string(),
@@ -2256,6 +2285,20 @@ index 0000000000000000000000000000000000000000..cdf5088c91fb10f02fbfa00135030a91
 +                "limit".to_string(),
 +                JsonSchema::integer(Some(
 +                    "Optional page size from 1 through 5; defaults to 5.".to_string(),
++                )),
++            ),
++            (
++                "activity_cursor".to_string(),
++                JsonSchema::integer(Some(
++                    "Optional non-negative cursor into the child canonical rollout activity; defaults to zero."
++                        .to_string(),
++                )),
++            ),
++            (
++                "activity_limit".to_string(),
++                JsonSchema::integer(Some(
++                    "Optional canonical activity page size from 1 through 20; defaults to 20."
++                        .to_string(),
 +                )),
 +            ),
 +            (
@@ -2541,7 +2584,7 @@ index 0000000000000000000000000000000000000000..cdf5088c91fb10f02fbfa00135030a91
 +mod tests;
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_fable_spec_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_fable_spec_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc7d0338648524483584872558e75a714a21075f
+index 000000000..bc7d03386
 --- /dev/null
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_fable_spec_tests.rs
 @@ -0,0 +1,118 @@
@@ -2664,7 +2707,7 @@ index 0000000000000000000000000000000000000000..bc7d0338648524483584872558e75a71
 +    }
 +}
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_spec.rs b/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
-index f888811052cbe0cadfeda97ff6ee40aca63c69b8..9d4baba40b2ce39e009bcde9b976fd96f0ab24c0 100644
+index f88881105..9d4baba40 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
 @@ -529,7 +529,7 @@ fn wait_output_schema_v2() -> Value {
@@ -2677,7 +2720,7 @@ index f888811052cbe0cadfeda97ff6ee40aca63c69b8..9d4baba40b2ce39e009bcde9b976fd96
          "type": "object",
          "properties": {
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-index 55a24254da20612a63609a6c84681e66b2bc6efd..e83fbeba12b13e27a5ddedf3a383505fd058a688 100644
+index 55a24254d..e83fbeba1 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 @@ -9,10 +9,14 @@ use crate::session::step_context::StepContext;
@@ -3190,7 +3233,7 @@ index 55a24254da20612a63609a6c84681e66b2bc6efd..e83fbeba12b13e27a5ddedf3a383505f
  async fn resume_agent_noops_for_active_agent() {
      let (mut session, turn) = make_session_and_context().await;
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
-index d1446ec6218f54e520a9fe3a5f4b438a2ba28050..50e08d9e79474320ba1b513f1953e9bd42bb1769 100644
+index d1446ec62..50e08d9e7 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
 @@ -26,13 +26,27 @@ use serde::Deserialize;
@@ -3264,10 +3307,10 @@ index d1446ec6218f54e520a9fe3a5f4b438a2ba28050..50e08d9e79474320ba1b513f1953e9bd
 +mod tests;
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/fable_collaboration.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/fable_collaboration.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a73376c97d
+index 000000000..d38e0908b
 --- /dev/null
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/fable_collaboration.rs
-@@ -0,0 +1,1361 @@
+@@ -0,0 +1,1513 @@
 +use super::*;
 +use crate::agent_communication::AgentCommunicationContext;
 +use crate::agent_communication::AgentCommunicationKind;
@@ -3289,6 +3332,9 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +use serde_json::json;
 +use sha2::Digest;
 +use sha2::Sha256;
++use std::io::BufRead;
++use std::io::BufReader;
++use std::path::Path;
 +use std::sync::LazyLock;
 +use std::time::Duration;
 +use uuid::Uuid;
@@ -3300,6 +3346,9 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +const MAX_CONTROL_RESPONSE_BYTES: usize = 256 * 1024;
 +const MAX_INSPECT_LIMIT: u64 = 5;
 +const MAX_INSPECT_CURSOR: u64 = 9_007_199_254_740_991;
++const MAX_ACTIVITY_LIMIT: u64 = 20;
++const MAX_ACTIVITY_LINE_BYTES: usize = 1024 * 1024;
++const MAX_ACTIVITY_EVENT_BYTES: usize = 16 * 1024;
 +const MAX_ARTIFACT_BODY_BYTES: usize = 12 * 1024;
 +const MAX_ARTIFACT_DIFF_BYTES: usize = 48 * 1024;
 +const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
@@ -3569,7 +3618,7 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +        child_path,
 +        AgentPath::root(),
 +        message,
-+        CommunicationProtection::Encrypted,
++        CommunicationProtection::Plaintext,
 +    );
 +    let communication = InterAgentCommunication {
 +        trigger_turn: false,
@@ -4362,7 +4411,112 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +    target: String,
 +    cursor: Option<u64>,
 +    limit: Option<u64>,
++    activity_cursor: Option<u64>,
++    activity_limit: Option<u64>,
 +    artifact_id: Option<String>,
++}
++
++fn canonical_activity_event(record: &Value) -> Option<Value> {
++    let record_type = record.get("type")?.as_str()?;
++    if !matches!(record_type, "event_msg" | "response_item") {
++        return None;
++    }
++    let payload = record.get("payload")?;
++    let payload_type = payload.get("type").and_then(Value::as_str)?;
++    let event = json!({
++        "timestamp": record.get("timestamp").cloned().unwrap_or(Value::Null),
++        "record_type": record_type,
++        "event_type": payload_type,
++        "payload": payload,
++    });
++    (serde_json::to_vec(&event).ok()?.len() <= MAX_ACTIVITY_EVENT_BYTES).then_some(event)
++}
++
++fn read_native_activity_page(
++    rollout_path: &Path,
++    cursor: u64,
++    limit: u64,
++) -> Result<Value, FunctionCallError> {
++    let file = std::fs::File::open(rollout_path).map_err(|err| {
++        FunctionCallError::RespondToModel(format!("native Fable rollout is unreadable: {err}"))
++    })?;
++    let mut events = Vec::new();
++    let mut activity_index = 0_u64;
++    let mut has_more = false;
++    for line in BufReader::new(file).split(b'\n') {
++        let line = line.map_err(|err| {
++            FunctionCallError::RespondToModel(format!("native Fable rollout read failed: {err}"))
++        })?;
++        if line.len() > MAX_ACTIVITY_LINE_BYTES {
++            return Err(FunctionCallError::RespondToModel(
++                "native Fable rollout contains an oversized record".to_string(),
++            ));
++        }
++        let Ok(record) = serde_json::from_slice::<Value>(&line) else {
++            continue;
++        };
++        let Some(event) = canonical_activity_event(&record) else {
++            continue;
++        };
++        if activity_index < cursor {
++            activity_index += 1;
++            continue;
++        }
++        if events.len() < limit as usize {
++            events.push(event);
++            activity_index += 1;
++            continue;
++        }
++        has_more = true;
++        break;
++    }
++    let next_cursor = has_more.then_some(cursor.saturating_add(events.len() as u64));
++    Ok(json!({
++        "source": "canonical_child_rollout",
++        "rollout_path": rollout_path,
++        "events": events,
++        "pagination": {
++            "cursor": cursor,
++            "limit": limit,
++            "next_cursor": next_cursor,
++        },
++    }))
++}
++
++#[cfg(test)]
++mod native_activity_tests {
++    use super::*;
++    use std::io::Write;
++
++    #[test]
++    fn canonical_activity_is_ordered_and_cursor_paginated() {
++        let path = std::env::temp_dir().join(format!(
++            "codex-fable-native-activity-{}.jsonl",
++            Uuid::new_v4()
++        ));
++        let mut file = std::fs::File::create(&path).expect("create rollout fixture");
++        for record in [
++            json!({"timestamp":"t0","type":"session_meta","payload":{"id":"thread"}}),
++            json!({"timestamp":"t1","type":"event_msg","payload":{"type":"turn_started","turn_id":"turn"}}),
++            json!({"timestamp":"t2","type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[]}}),
++            json!({"timestamp":"t3","type":"event_msg","payload":{"type":"item_completed","turn_id":"turn","item":{"type":"agent_message","id":"msg"}}}),
++        ] {
++            writeln!(file, "{}", record).expect("write rollout fixture");
++        }
++        drop(file);
++
++        let first = read_native_activity_page(&path, 0, 2).expect("read first page");
++        assert_eq!(first["source"], "canonical_child_rollout");
++        assert_eq!(first["events"][0]["event_type"], "turn_started");
++        assert_eq!(first["events"][1]["event_type"], "message");
++        assert_eq!(first["pagination"]["next_cursor"], 2);
++
++        let second = read_native_activity_page(&path, 2, 2).expect("read second page");
++        assert_eq!(second["events"][0]["event_type"], "item_completed");
++        assert!(second["pagination"]["next_cursor"].is_null());
++
++        std::fs::remove_file(path).expect("remove rollout fixture");
++    }
 +}
 +
 +impl ToolExecutor<ToolInvocation> for InspectHandler {
@@ -4379,6 +4533,8 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +            let args: InspectArgs = parse_arguments(&function_body(&invocation)?)?;
 +            let cursor = args.cursor.unwrap_or(0);
 +            let limit = args.limit.unwrap_or(5);
++            let activity_cursor = args.activity_cursor.unwrap_or(0);
++            let activity_limit = args.activity_limit.unwrap_or(MAX_ACTIVITY_LIMIT);
 +            if cursor > MAX_INSPECT_CURSOR {
 +                return Err(FunctionCallError::RespondToModel(format!(
 +                    "inspect_fable cursor must not exceed {MAX_INSPECT_CURSOR}"
@@ -4389,7 +4545,22 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +                    "inspect_fable limit must be an integer from 1 through {MAX_INSPECT_LIMIT}"
 +                )));
 +            }
-+            if args.artifact_id.is_some() && (args.cursor.is_some() || args.limit.is_some()) {
++            if activity_cursor > MAX_INSPECT_CURSOR {
++                return Err(FunctionCallError::RespondToModel(format!(
++                    "inspect_fable activity_cursor must not exceed {MAX_INSPECT_CURSOR}"
++                )));
++            }
++            if activity_limit == 0 || activity_limit > MAX_ACTIVITY_LIMIT {
++                return Err(FunctionCallError::RespondToModel(format!(
++                    "inspect_fable activity_limit must be an integer from 1 through {MAX_ACTIVITY_LIMIT}"
++                )));
++            }
++            if args.artifact_id.is_some()
++                && (args.cursor.is_some()
++                    || args.limit.is_some()
++                    || args.activity_cursor.is_some()
++                    || args.activity_limit.is_some())
++            {
 +                return Err(FunctionCallError::RespondToModel(
 +                    "artifact detail inspection cannot be combined with cursor or limit"
 +                        .to_string(),
@@ -4408,8 +4579,8 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +                    "target thread is not a native Fable child".to_string(),
 +                ));
 +            }
-+            let mut payload = if let Some(artifact_id) = args.artifact_id {
-+                validate_control_identifier("artifact_id", &artifact_id)?;
++            let mut payload = if let Some(artifact_id) = args.artifact_id.as_ref() {
++                validate_control_identifier("artifact_id", artifact_id)?;
 +                control_request(
 +                    Method::GET,
 +                    &format!("/control/threads/{thread_id}/artifacts/{artifact_id}"),
@@ -4438,6 +4609,30 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +                    "native_status".to_string(),
 +                    serde_json::to_value(native_status).unwrap_or(Value::Null),
 +                );
++                if args.artifact_id.is_none() {
++                    let rollout_path = invocation
++                        .session
++                        .services
++                        .agent_control
++                        .get_agent_rollout_path(thread_id)
++                        .await
++                        .map_err(|err| collab_agent_error(thread_id, err))?
++                        .ok_or_else(|| {
++                            FunctionCallError::RespondToModel(
++                                "native Fable child has no canonical rollout path".to_string(),
++                            )
++                        })?;
++                    let activity = tokio::task::spawn_blocking(move || {
++                        read_native_activity_page(&rollout_path, activity_cursor, activity_limit)
++                    })
++                    .await
++                    .map_err(|err| {
++                        FunctionCallError::RespondToModel(format!(
++                            "native Fable activity reader failed: {err}"
++                        ))
++                    })??;
++                    object.insert("native_activity".to_string(), activity);
++                }
 +            }
 +            Ok(boxed_tool_output(FableJsonResult(payload)))
 +        })
@@ -4631,7 +4826,7 @@ index 0000000000000000000000000000000000000000..bc98fd0a73efcf7ddb070f3d7bc215a7
 +mod tests;
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/fable_collaboration_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/fable_collaboration_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0a0de6b2f938880a01e69a678ef127468d4dafa4
+index 000000000..0a0de6b2f
 --- /dev/null
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/fable_collaboration_tests.rs
 @@ -0,0 +1,267 @@
@@ -4903,7 +5098,7 @@ index 0000000000000000000000000000000000000000..0a0de6b2f938880a01e69a678ef12746
 +    assert!(validate_inspection_page(&omitted, 0, 5).is_err());
 +}
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs
-index bd4dafe7c26be0a83ad3b85c5f373e9b8cce7134..5eedfaf8bae13d6c461af73e00d2ecf47bcf169e 100644
+index bd4dafe7c..5eedfaf8b 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/followup_task.rs
 @@ -1,12 +1,17 @@
@@ -4978,7 +5173,7 @@ index bd4dafe7c26be0a83ad3b85c5f373e9b8cce7134..5eedfaf8bae13d6c461af73e00d2ecf4
      fn matches_kind(&self, payload: &ToolPayload) -> bool {
          matches!(payload, ToolPayload::Function { .. })
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
-index 62defe65c4114ffcdc661b98836d9964f09a7c64..85cd511c91269e6c558e59804020f94130829706 100644
+index 62defe65c..85cd511c9 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
 @@ -4,9 +4,14 @@
@@ -5195,10 +5390,10 @@ index 62defe65c4114ffcdc661b98836d9964f09a7c64..85cd511c91269e6c558e59804020f941
 +mod tests;
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..99e6395db556fa7f333591f7c57cc3c0240d752a
+index 000000000..d3e0b77a0
 --- /dev/null
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool_tests.rs
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,127 @@
 +use super::apply_receiver_role_to_resume_config;
 +use crate::config::AgentRoleConfig;
 +use crate::config::ConfigBuilder;
@@ -5281,6 +5476,9 @@ index 0000000000000000000000000000000000000000..99e6395db556fa7f333591f7c57cc3c0
 +        Feature::SpawnCsv,
 +        Feature::Goals,
 +        Feature::Artifact,
++        Feature::CodeMode,
++        Feature::CodeModeOnly,
++        Feature::Collab,
 +        Feature::ShellZshFork,
 +        Feature::ShellSnapshot,
 +    ] {
@@ -5314,6 +5512,9 @@ index 0000000000000000000000000000000000000000..99e6395db556fa7f333591f7c57cc3c0
 +        Feature::SpawnCsv,
 +        Feature::Goals,
 +        Feature::Artifact,
++        Feature::CodeMode,
++        Feature::CodeModeOnly,
++        Feature::Collab,
 +        Feature::ShellZshFork,
 +        Feature::ShellSnapshot,
 +    ] {
@@ -5321,7 +5522,7 @@ index 0000000000000000000000000000000000000000..99e6395db556fa7f333591f7c57cc3c0
 +    }
 +}
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs
-index 717e3bc92034426c6c276207f61e86c0ae882ea5..881027578c54504e2585b4f5b4c3ba60327b73b7 100644
+index 717e3bc92..881027578 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/send_message.rs
 @@ -1,4 +1,5 @@
@@ -5339,10 +5540,10 @@ index 717e3bc92034426c6c276207f61e86c0ae882ea5..881027578c54504e2585b4f5b4c3ba60
          .await
          .map(boxed_tool_output)
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
-index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd85ad02e2f 100644
+index 2db21f27f..9a3576761 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
-@@ -6,17 +6,96 @@ use crate::agent::role::DEFAULT_ROLE_NAME;
+@@ -6,17 +6,97 @@ use crate::agent::role::DEFAULT_ROLE_NAME;
  use crate::agent::role::apply_role_to_config;
  use crate::agent_communication::AgentCommunicationContext;
  use crate::agent_communication::AgentCommunicationKind;
@@ -5371,6 +5572,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
 +use codex_protocol::protocol::AskForApproval;
 +use codex_protocol::protocol::SandboxPolicy;
  use codex_tools::ToolSpec;
++use codex_utils_absolute_path::AbsolutePathBuf;
 +use std::collections::HashMap;
 +use std::path::Path;
 +use std::sync::Arc;
@@ -5439,7 +5641,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
  impl Handler {
      pub(crate) fn new(options: SpawnAgentToolOptions) -> Self {
          Self { options }
-@@ -33,28 +112,41 @@ impl ToolExecutor<ToolInvocation> for Handler {
+@@ -33,28 +113,41 @@ impl ToolExecutor<ToolInvocation> for Handler {
      }
  
      fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
@@ -5485,7 +5687,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
  
      let message = message_content(args.message)?;
      let session_source = turn.session_source.clone();
-@@ -64,22 +156,28 @@ async fn handle_spawn_agent(
+@@ -64,22 +157,28 @@ async fn handle_spawn_agent(
      if let Some(service_tier) = args.service_tier.as_ref() {
          config.service_tier = Some(service_tier.clone());
      }
@@ -5527,7 +5729,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
      }
      apply_spawn_agent_service_tier(
          &session,
-@@ -88,7 +186,13 @@ async fn handle_spawn_agent(
+@@ -88,7 +187,13 @@ async fn handle_spawn_agent(
          args.service_tier.as_deref(),
      )
      .await?;
@@ -5542,7 +5744,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
  
      let spawn_source = thread_spawn_source(
          session.thread_id,
-@@ -106,8 +210,14 @@ async fn handle_spawn_agent(
+@@ -106,8 +211,14 @@ async fn handle_spawn_agent(
          .session_source
          .get_agent_path()
          .unwrap_or_else(AgentPath::root);
@@ -5558,7 +5760,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
      let spawned_agent = Box::pin(
          session
              .services
-@@ -121,22 +231,13 @@ async fn handle_spawn_agent(
+@@ -121,22 +232,13 @@ async fn handle_spawn_agent(
                      fork_parent_spawn_call_id: fork_mode.as_ref().map(|_| call_id.clone()),
                      fork_mode,
                      parent_thread_id: Some(session.thread_id),
@@ -5582,7 +5784,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
      emit_sub_agent_activity(
          &session,
          &turn,
-@@ -156,6 +257,22 @@ async fn handle_spawn_agent(
+@@ -156,6 +258,22 @@ async fn handle_spawn_agent(
      );
      let task_name = String::from(new_agent_path);
  
@@ -5605,7 +5807,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
      let hide_agent_metadata = turn.config.multi_agent_v2.hide_spawn_agent_metadata;
      if hide_agent_metadata {
          Ok(SpawnAgentResult::HiddenMetadata { task_name })
-@@ -167,12 +284,435 @@ async fn handle_spawn_agent(
+@@ -167,12 +285,509 @@ async fn handle_spawn_agent(
      }
  }
  
@@ -5729,6 +5931,11 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
 +                    .to_string(),
 +            ));
 +        }
++        config.cwd = AbsolutePathBuf::try_from(canonical_cwd).map_err(|error| {
++            FunctionCallError::RespondToModel(format!(
++                "native Fable could not normalize the selected workspace: {error}"
++            ))
++        })?;
 +    }
 +    config
 +        .permissions
@@ -5786,7 +5993,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
 +    config.web_search_config = None;
 +    config.token_budget = None;
 +    config.rollout_budget = None;
-+    for feature in [
++    let disabled_features = [
 +        Feature::CodexHooks,
 +        Feature::CodeMode,
 +        Feature::CodeModeHost,
@@ -5827,12 +6034,26 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
 +        Feature::RealtimeConversation,
 +        Feature::RemoteCompactionV2,
 +        Feature::WorkspaceDependencies,
-+    ] {
-+        config.features.disable(feature).map_err(|error| {
-+            FunctionCallError::RespondToModel(format!(
-+                "native Fable could not disable inherited feature `{feature:?}`: {error}"
-+            ))
-+        })?;
++    ];
++    let mut hardened_features = config.features.get().clone();
++    for feature in disabled_features {
++        hardened_features.set_enabled(feature, false);
++    }
++    config.features.set(hardened_features).map_err(|error| {
++        FunctionCallError::RespondToModel(format!(
++            "native Fable could not disable inherited external features: {error}"
++        ))
++    })?;
++    let retained_features = disabled_features
++        .into_iter()
++        .filter(|feature| config.features.enabled(*feature))
++        .map(|feature| format!("{feature:?}"))
++        .collect::<Vec<_>>();
++    if !retained_features.is_empty() {
++        return Err(FunctionCallError::RespondToModel(format!(
++            "native Fable could not disable inherited features [{}] because effective managed constraints kept them enabled",
++            retained_features.join(", ")
++        )));
 +    }
 +    Ok(())
 +}
@@ -5882,68 +6103,87 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
 +    let shell_is_canonical = !config.permissions.allow_login_shell
 +        && config.permissions.shell_environment_policy
 +            == canonical_fable_shell_environment_policy();
-+    let external_surfaces_are_disabled = config.mcp_servers.get().is_empty()
-+        && !config.include_apps_instructions
-+        && !config.include_skill_instructions
-+        && !config.include_collaboration_mode_instructions
-+        && !config.orchestrator_skills_enabled
-+        && !config.orchestrator_mcp_enabled
-+        && config.apps_mcp_product_sku.is_none()
-+        && config.notify.is_none()
-+        && !config.bypass_hook_trust
-+        && !config.respect_system_proxy
-+        && !config.experimental_request_user_input_enabled
-+        && !config.memories.generate_memories
-+        && !config.memories.use_memories
-+        && !config.memories.dedicated_tools
-+        && config.web_search_mode.value() == WebSearchMode::Disabled
-+        && config.web_search_config.is_none()
-+        && config.token_budget.is_none()
-+        && config.rollout_budget.is_none()
-+        && [
-+            Feature::CodexHooks,
-+            Feature::CodeMode,
-+            Feature::CodeModeHost,
-+            Feature::CodeModeOnly,
-+            Feature::ShellZshFork,
-+            Feature::UnifiedExecZshFork,
-+            Feature::ShellSnapshot,
-+            Feature::ExecPermissionApprovals,
-+            Feature::RequestPermissionsTool,
-+            Feature::WebSearchRequest,
-+            Feature::WebSearchCached,
-+            Feature::StandaloneWebSearch,
-+            Feature::MemoryTool,
-+            Feature::Chronicle,
-+            Feature::NetworkProxy,
-+            Feature::RespectSystemProxy,
-+            Feature::Collab,
-+            Feature::MultiAgentV2,
-+            Feature::SpawnCsv,
-+            Feature::Apps,
-+            Feature::EnableMcpApps,
-+            Feature::ToolSuggest,
-+            Feature::Plugins,
-+            Feature::PluginHooks,
-+            Feature::InAppBrowser,
-+            Feature::BrowserUse,
-+            Feature::BrowserUseFullCdpAccess,
-+            Feature::BrowserUseExternal,
-+            Feature::ComputerUse,
-+            Feature::RemotePlugin,
-+            Feature::PluginSharing,
-+            Feature::ImageGeneration,
-+            Feature::SkillMcpDependencyInstall,
-+            Feature::Goals,
-+            Feature::TokenBudget,
-+            Feature::RolloutBudget,
-+            Feature::Artifact,
-+            Feature::RealtimeConversation,
-+            Feature::RemoteCompactionV2,
-+            Feature::WorkspaceDependencies,
-+        ]
-+        .into_iter()
-+        .all(|feature| !config.features.enabled(feature));
++    let mcp_servers_are_disabled = config.mcp_servers.get().is_empty();
++    let apps_instructions_are_disabled = !config.include_apps_instructions;
++    let skill_instructions_are_disabled = !config.include_skill_instructions;
++    let collaboration_instructions_are_disabled = !config.include_collaboration_mode_instructions;
++    let orchestrator_skills_are_disabled = !config.orchestrator_skills_enabled;
++    let orchestrator_mcp_is_disabled = !config.orchestrator_mcp_enabled;
++    let apps_sku_is_disabled = config.apps_mcp_product_sku.is_none();
++    let notify_is_disabled = config.notify.is_none();
++    let hook_bypass_is_disabled = !config.bypass_hook_trust;
++    let system_proxy_is_disabled = !config.respect_system_proxy;
++    let request_user_input_is_disabled = !config.experimental_request_user_input_enabled;
++    let memory_generation_is_disabled = !config.memories.generate_memories;
++    let memory_use_is_disabled = !config.memories.use_memories;
++    let memory_tools_are_disabled = !config.memories.dedicated_tools;
++    let web_search_mode_is_disabled = config.web_search_mode.value() == WebSearchMode::Disabled;
++    let web_search_config_is_disabled = config.web_search_config.is_none();
++    let token_budget_is_disabled = config.token_budget.is_none();
++    let rollout_budget_is_disabled = config.rollout_budget.is_none();
++    let external_features_are_disabled = [
++        Feature::CodexHooks,
++        Feature::CodeMode,
++        Feature::CodeModeHost,
++        Feature::CodeModeOnly,
++        Feature::ShellZshFork,
++        Feature::UnifiedExecZshFork,
++        Feature::ShellSnapshot,
++        Feature::ExecPermissionApprovals,
++        Feature::RequestPermissionsTool,
++        Feature::WebSearchRequest,
++        Feature::WebSearchCached,
++        Feature::StandaloneWebSearch,
++        Feature::MemoryTool,
++        Feature::Chronicle,
++        Feature::NetworkProxy,
++        Feature::RespectSystemProxy,
++        Feature::Collab,
++        Feature::MultiAgentV2,
++        Feature::SpawnCsv,
++        Feature::Apps,
++        Feature::EnableMcpApps,
++        Feature::ToolSuggest,
++        Feature::Plugins,
++        Feature::PluginHooks,
++        Feature::InAppBrowser,
++        Feature::BrowserUse,
++        Feature::BrowserUseFullCdpAccess,
++        Feature::BrowserUseExternal,
++        Feature::ComputerUse,
++        Feature::RemotePlugin,
++        Feature::PluginSharing,
++        Feature::ImageGeneration,
++        Feature::SkillMcpDependencyInstall,
++        Feature::Goals,
++        Feature::TokenBudget,
++        Feature::RolloutBudget,
++        Feature::Artifact,
++        Feature::RealtimeConversation,
++        Feature::RemoteCompactionV2,
++        Feature::WorkspaceDependencies,
++    ]
++    .into_iter()
++    .all(|feature| !config.features.enabled(feature));
++    let external_surfaces_are_disabled = mcp_servers_are_disabled
++        && apps_instructions_are_disabled
++        && skill_instructions_are_disabled
++        && collaboration_instructions_are_disabled
++        && orchestrator_skills_are_disabled
++        && orchestrator_mcp_is_disabled
++        && apps_sku_is_disabled
++        && notify_is_disabled
++        && hook_bypass_is_disabled
++        && system_proxy_is_disabled
++        && request_user_input_is_disabled
++        && memory_generation_is_disabled
++        && memory_use_is_disabled
++        && memory_tools_are_disabled
++        && web_search_mode_is_disabled
++        && web_search_config_is_disabled
++        && token_budget_is_disabled
++        && rollout_budget_is_disabled
++        && external_features_are_disabled;
 +
 +    if model_is_pinned
 +        && provider_is_pinned
@@ -5957,10 +6197,46 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
 +    {
 +        return Ok(());
 +    }
-+    Err(FunctionCallError::RespondToModel(
-+        "native Fable role attestation failed; expected the pinned loopback provider, direct-only catalog, no-approval cwd-scoped read-only sandbox, restricted network, exact secret-filtered shell environment, and no inherited external tool surfaces"
-+            .to_string(),
-+    ))
++    let failed = [
++        ("model", model_is_pinned),
++        ("provider", provider_is_pinned),
++        ("catalog", catalog_is_pinned),
++        ("approval", approval_is_never),
++        ("legacy_sandbox", legacy_sandbox_is_read_only),
++        ("filesystem", filesystem_is_scoped),
++        ("network", network_is_restricted),
++        ("shell", shell_is_canonical),
++        ("mcp_servers", mcp_servers_are_disabled),
++        ("apps_instructions", apps_instructions_are_disabled),
++        ("skill_instructions", skill_instructions_are_disabled),
++        (
++            "collaboration_instructions",
++            collaboration_instructions_are_disabled,
++        ),
++        ("orchestrator_skills", orchestrator_skills_are_disabled),
++        ("orchestrator_mcp", orchestrator_mcp_is_disabled),
++        ("apps_sku", apps_sku_is_disabled),
++        ("notify", notify_is_disabled),
++        ("hook_bypass", hook_bypass_is_disabled),
++        ("system_proxy", system_proxy_is_disabled),
++        ("request_user_input", request_user_input_is_disabled),
++        ("memory_generation", memory_generation_is_disabled),
++        ("memory_use", memory_use_is_disabled),
++        ("memory_tools", memory_tools_are_disabled),
++        ("web_search_mode", web_search_mode_is_disabled),
++        ("web_search_config", web_search_config_is_disabled),
++        ("token_budget", token_budget_is_disabled),
++        ("rollout_budget", rollout_budget_is_disabled),
++        ("external_features", external_features_are_disabled),
++        ("external_surfaces", external_surfaces_are_disabled),
++    ]
++    .into_iter()
++    .filter_map(|(name, passed)| (!passed).then_some(name))
++    .collect::<Vec<_>>()
++    .join(",");
++    Err(FunctionCallError::RespondToModel(format!(
++        "native Fable role attestation failed ({failed}); expected the pinned loopback provider, direct-only catalog, no-approval cwd-scoped read-only sandbox, restricted network, exact secret-filtered shell environment, and no inherited external tool surfaces"
++    )))
 +}
 +
  impl CoreToolRuntime for Handler {
@@ -6041,7 +6317,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
  #[derive(Debug, Deserialize)]
  #[serde(deny_unknown_fields)]
  struct SpawnAgentArgs {
-@@ -233,6 +773,10 @@ pub(crate) enum SpawnAgentResult {
+@@ -233,6 +848,10 @@ pub(crate) enum SpawnAgentResult {
      HiddenMetadata {
          task_name: String,
      },
@@ -6054,7 +6330,7 @@ index 2db21f27fe00aa2833c9c0af406e0e59e2cf0be7..195cdb0b3dd018ccaa181d1c3fdeedd8
  impl ToolOutput for SpawnAgentResult {
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..58cda2e03c1489abfb5a213c130e74f987abea33
+index 000000000..58cda2e03
 --- /dev/null
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn_tests.rs
 @@ -0,0 +1,82 @@
@@ -6142,7 +6418,7 @@ index 0000000000000000000000000000000000000000..58cda2e03c1489abfb5a213c130e74f9
 +}
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a6345c0552557548a9235a220967b3f3ad3338e
+index 000000000..1a6345c05
 --- /dev/null
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2_tests.rs
 @@ -0,0 +1,33 @@
@@ -6180,7 +6456,7 @@ index 0000000000000000000000000000000000000000..1a6345c0552557548a9235a220967b3f
 +    );
 +}
 diff --git a/codex-rs/core/src/tools/router.rs b/codex-rs/core/src/tools/router.rs
-index 32e139cae7345fd81e778d423c229d2ad36f755f..bd9c1c578c35334c0bfc489000b25b506eac39fc 100644
+index 32e139cae..bd9c1c578 100644
 --- a/codex-rs/core/src/tools/router.rs
 +++ b/codex-rs/core/src/tools/router.rs
 @@ -25,6 +25,21 @@ use tracing::instrument;
@@ -6252,7 +6528,7 @@ index 32e139cae7345fd81e778d423c229d2ad36f755f..bd9c1c578c35334c0bfc489000b25b50
              tool_name,
              call_id,
 diff --git a/codex-rs/core/src/tools/router_tests.rs b/codex-rs/core/src/tools/router_tests.rs
-index b918035ccc877acbebaf0579ff16ba757a6aa020..8c9bde2df51ebb37631fd76a2ab73e3f269508b8 100644
+index b918035cc..8c9bde2df 100644
 --- a/codex-rs/core/src/tools/router_tests.rs
 +++ b/codex-rs/core/src/tools/router_tests.rs
 @@ -1,6 +1,7 @@
@@ -6443,7 +6719,7 @@ index b918035ccc877acbebaf0579ff16ba757a6aa020..8c9bde2df51ebb37631fd76a2ab73e3f
      specs
          .iter()
 diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
-index 347b70935f81feba1ea785719e8ec28904512c45..532140984928a4c51d92cb447f8978e23c41051b 100644
+index 347b70935..532140984 100644
 --- a/codex-rs/core/src/tools/spec_plan.rs
 +++ b/codex-rs/core/src/tools/spec_plan.rs
 @@ -43,11 +43,22 @@ use crate::tools::handlers::multi_agents_common::MAX_WAIT_TIMEOUT_MS;
@@ -6608,7 +6884,7 @@ index 347b70935f81feba1ea785719e8ec28904512c45..532140984928a4c51d92cb447f8978e2
          planned_tools.add(SpawnAgentsOnCsvHandler);
          if agent_jobs_worker_tools_enabled(turn_context) {
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index 3f9fa3bc1b57587328bac8805432d9be2fa1b781..dd1d31564a9f46599651ed36b9664aaf1711e461 100644
+index 3f9fa3bc1..dd1d31564 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
 @@ -1,4 +1,5 @@
@@ -7056,12 +7332,136 @@ index 3f9fa3bc1b57587328bac8805432d9be2fa1b781..dd1d31564a9f46599651ed36b9664aaf
  #[tokio::test]
  async fn tool_mode_selector_overrides_feature_flags() {
      let direct = probe(|turn| {
+diff --git a/codex-rs/core/src/turn_metadata.rs b/codex-rs/core/src/turn_metadata.rs
+index 0a1f781b3..aaac3e3a8 100644
+--- a/codex-rs/core/src/turn_metadata.rs
++++ b/codex-rs/core/src/turn_metadata.rs
+@@ -95,6 +95,7 @@ pub(crate) struct TurnMetadataState {
+     thread_source: Option<ThreadSource>,
+     turn_id: String,
+     sandbox: Option<String>,
++    attested_workspace_root: Option<String>,
+     enriched_workspaces: Arc<RwLock<Option<BTreeMap<String, TurnMetadataWorkspace>>>>,
+     turn_started_at_unix_ms: Arc<RwLock<Option<i64>>>,
+     responsesapi_client_metadata: Arc<RwLock<BTreeMap<String, String>>>,
+@@ -126,6 +127,9 @@ impl TurnMetadataState {
+             )
+             .to_string(),
+         );
++        let attested_workspace_root =
++            crate::thread_manager::is_native_fable_thread_spawn_source(session_source)
++                .then(|| cwd.to_string_lossy().into_owned());
+         Self {
+             cwd,
+             repo_root,
+@@ -138,6 +142,7 @@ impl TurnMetadataState {
+             thread_source,
+             turn_id,
+             sandbox,
++            attested_workspace_root,
+             enriched_workspaces: Arc::new(RwLock::new(None)),
+             turn_started_at_unix_ms: Arc::new(RwLock::new(None)),
+             responsesapi_client_metadata: Arc::new(RwLock::new(BTreeMap::new())),
+@@ -248,11 +253,20 @@ impl TurnMetadataState {
+     }
+ 
+     fn current_workspaces(&self) -> BTreeMap<String, TurnMetadataWorkspace> {
+-        self.enriched_workspaces
++        let enriched_workspaces = self
++            .enriched_workspaces
+             .read()
+             .unwrap_or_else(std::sync::PoisonError::into_inner)
+             .clone()
+-            .unwrap_or_default()
++            .unwrap_or_default();
++        let Some(attested_workspace_root) = &self.attested_workspace_root else {
++            return enriched_workspaces;
++        };
++        let workspace_metadata = enriched_workspaces
++            .get(attested_workspace_root)
++            .cloned()
++            .unwrap_or_default();
++        BTreeMap::from([(attested_workspace_root.clone(), workspace_metadata)])
+     }
+ 
+     fn current_turn_started_at_unix_ms(&self) -> Option<i64> {
+diff --git a/codex-rs/core/src/turn_metadata_tests.rs b/codex-rs/core/src/turn_metadata_tests.rs
+index 83649b918..a52498904 100644
+--- a/codex-rs/core/src/turn_metadata_tests.rs
++++ b/codex-rs/core/src/turn_metadata_tests.rs
+@@ -289,6 +289,66 @@ fn turn_metadata_state_includes_thread_spawn_subagent_parent_without_fork() {
+     assert_eq!(json["subagent_kind"].as_str(), Some("thread_spawn"));
+ }
+ 
++#[test]
++fn native_fable_turn_metadata_attests_only_its_workspace_before_enrichment() {
++    let temp_dir = TempDir::new().expect("temp dir");
++    let canonical_cwd = std::fs::canonicalize(temp_dir.path()).expect("canonical cwd");
++    let cwd = AbsolutePathBuf::try_from(canonical_cwd.clone()).expect("absolute cwd");
++    let permission_profile = PermissionProfile::read_only();
++    let parent_thread_id =
++        ThreadId::from_string("25252525-2525-4525-8525-252525252525").expect("thread id");
++    let fable_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
++        parent_thread_id,
++        depth: 1,
++        agent_path: None,
++        agent_nickname: Some("Fable".to_string()),
++        agent_role: Some("fable".to_string()),
++    });
++
++    let fable_state = TurnMetadataState::new(
++        "session-a".to_string(),
++        "thread-a".to_string(),
++        None,
++        Some(parent_thread_id),
++        &fable_source,
++        None,
++        "turn-a".to_string(),
++        cwd.clone(),
++        &permission_profile,
++        WindowsSandboxLevel::Disabled,
++        false,
++    );
++    let fable_json: Value =
++        serde_json::from_str(&test_turn_metadata_header(&fable_state)).expect("json");
++    let workspaces = fable_json["workspaces"].as_object().expect("workspaces");
++    assert_eq!(workspaces.len(), 1);
++    assert!(workspaces.contains_key(canonical_cwd.to_string_lossy().as_ref()));
++
++    let ordinary_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
++        parent_thread_id,
++        depth: 1,
++        agent_path: None,
++        agent_nickname: Some("Worker".to_string()),
++        agent_role: Some("worker".to_string()),
++    });
++    let ordinary_state = TurnMetadataState::new(
++        "session-b".to_string(),
++        "thread-b".to_string(),
++        None,
++        Some(parent_thread_id),
++        &ordinary_source,
++        None,
++        "turn-b".to_string(),
++        cwd,
++        &permission_profile,
++        WindowsSandboxLevel::Disabled,
++        false,
++    );
++    let ordinary_json: Value =
++        serde_json::from_str(&test_turn_metadata_header(&ordinary_state)).expect("json");
++    assert!(ordinary_json.get("workspaces").is_none());
++}
++
+ #[test]
+ fn turn_metadata_state_includes_forked_thread_spawn_subagent_lineage() {
+     let temp_dir = TempDir::new().expect("temp dir");
 diff --git a/codex-rs/core/tests/suite/fable_native.rs b/codex-rs/core/tests/suite/fable_native.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d9150801282
+index 000000000..612516df7
 --- /dev/null
 +++ b/codex-rs/core/tests/suite/fable_native.rs
-@@ -0,0 +1,759 @@
+@@ -0,0 +1,893 @@
 +use anyhow::Result;
 +use codex_features::Feature;
 +use codex_models_manager::bundled_models_response;
@@ -7109,6 +7509,7 @@ index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d91
 +const MULTI_AGENT_NAMESPACE: &str = "collaboration";
 +const ROOT_HISTORY_SENTINEL: &str = "parent-only history sentinel 7f2d";
 +const FABLE_ASSIGNMENT: &str = "inspect only the bounded fable fixture";
++const FABLE_PROGRESS: &str = "Pinned the native fixture; verifying its provider boundary next.";
 +const GENERIC_ASSIGNMENT: &str = "generic worker still runs after fable";
 +const GENERIC_FOLLOWUP_ASSIGNMENT: &str = "generic worker cold follow-up stays stock";
 +const LONG_FABLE_FOLLOWUP: &str = "begin a long bounded Fable follow-up";
@@ -7116,6 +7517,7 @@ index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d91
 +const FABLE_FOLLOWUP_CALL_ID: &str = "followup-fable-call";
 +const FABLE_INTERRUPT_CALL_ID: &str = "interrupt-fable-call";
 +const FABLE_CLOSE_CALL_ID: &str = "close-fable-call";
++const FABLE_INSPECT_CALL_ID: &str = "inspect-fable-call";
 +const GENERIC_CALL_ID: &str = "spawn-generic-call";
 +const GENERIC_FOLLOWUP_CALL_ID: &str = "followup-generic-call";
 +
@@ -7166,6 +7568,26 @@ index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d91
 +    decoded_body(req)
 +        .and_then(|body| String::from_utf8(body).ok())
 +        .is_some_and(|body| body.contains(text))
++}
++
++fn ev_commentary_message(id: &str, text: &str) -> Value {
++    json!({
++        "type": "response.output_item.done",
++        "item": {
++            "type": "message",
++            "role": "assistant",
++            "phase": "commentary",
++            "id": id,
++            "content": [{"type": "output_text", "text": text}],
++        },
++    })
++}
++
++fn ev_completed_with_end_turn(id: &str, end_turn: bool) -> Value {
++    json!({
++        "type": "response.completed",
++        "response": {"id": id, "end_turn": end_turn},
++    })
 +}
 +
 +fn has_fable_token(req: &wiremock::Request) -> bool {
@@ -7292,6 +7714,17 @@ index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d91
 +        .and(path("/control/register"))
 +        .and(header("x-codex-fable-native-token", CONTROL_TOKEN))
 +        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
++        .expect(1)
++        .mount(server)
++        .await;
++    Mock::given(method("POST"))
++        .and(path("/control/checkpoint"))
++        .and(header("x-codex-fable-native-token", CONTROL_TOKEN))
++        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
++            "checkpoint_id": "checkpoint-native-progress",
++            "phase": "provider_boundary",
++            "summary": "Provider boundary pinned",
++        })))
 +        .expect(1)
 +        .mount(server)
 +        .await;
@@ -7436,9 +7869,40 @@ index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d91
 +        },
 +        sse(vec![
 +            ev_response_created("fable-child-response"),
-+            ev_assistant_message("fable-child-message", "fable child finished"),
-+            ev_completed("fable-child-response"),
++            ev_commentary_message("fable-progress-message", FABLE_PROGRESS),
++            ev_completed_with_end_turn("fable-child-response", false),
 +        ]),
++    )
++    .await;
++    let checkpoint_args = serde_json::to_string(&json!({
++        "phase": "provider_boundary",
++        "summary": "Provider boundary pinned",
++    }))?;
++    let fable_provider_tool = mount_sse_once_match(
++        &fable_server,
++        |req: &wiremock::Request| body_contains(req, FABLE_PROGRESS) && has_fable_token(req),
++        sse(vec![
++            ev_response_created("fable-child-tool-response"),
++            ev_function_call(
++                "fable-checkpoint-call",
++                "fable_checkpoint",
++                &checkpoint_args,
++            ),
++            ev_completed("fable-child-tool-response"),
++        ]),
++    )
++    .await;
++    let fable_provider_final = mount_response_once_match(
++        &fable_server,
++        |req: &wiremock::Request| {
++            body_contains(req, "fable-checkpoint-call") && has_fable_token(req)
++        },
++        sse_response(sse(vec![
++            ev_response_created("fable-child-final-response"),
++            ev_assistant_message("fable-child-message", "fable child finished"),
++            ev_completed_with_end_turn("fable-child-final-response", true),
++        ]))
++        .set_delay(Duration::from_secs(3)),
 +    )
 +    .await;
 +    let fable_parent_followup = mount_sse_once_match(
@@ -7493,6 +7957,76 @@ index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d91
 +
 +    let fable_children = wait_for_child_ids(&test, 1).await?;
 +    let fable_id = fable_children[0];
++    let _ = wait_for_request(&fable_provider_tool).await?;
++    let _ = wait_for_request(&fable_provider_final).await?;
++    wait_for_status(&test, fable_id, AgentStatus::Running).await?;
++    let fable_rollout_path = test
++        .thread_manager
++        .get_thread(fable_id)
++        .await?
++        .rollout_path()
++        .expect("Fable child rollout path");
++    let progress_deadline = Instant::now() + Duration::from_secs(5);
++    loop {
++        let rollout = fs::read_to_string(&fable_rollout_path).unwrap_or_default();
++        if rollout.contains(FABLE_PROGRESS) {
++            assert!(rollout.contains("commentary"));
++            assert!(rollout.contains("fable_checkpoint"));
++            assert!(rollout.contains("checkpoint-native-progress"));
++            break;
++        }
++        if Instant::now() >= progress_deadline {
++            anyhow::bail!("native Fable commentary did not persist before final completion");
++        }
++        sleep(Duration::from_millis(10)).await;
++    }
++
++    Mock::given(method("GET"))
++        .and(path(format!("/control/threads/{fable_id}")))
++        .and(header("x-codex-fable-native-token", CONTROL_TOKEN))
++        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
++            "provider": {"phase": "reporting_progress"},
++            "pagination": {"cursor": 0, "limit": 5, "next_cursor": null},
++            "events": [],
++        })))
++        .expect(1)
++        .mount(&fable_server)
++        .await;
++    let inspect_prompt = "inspect the running Fable native activity";
++    let inspect_args = serde_json::to_string(&json!({
++        "target": fable_id.to_string(),
++        "activity_cursor": 0,
++        "activity_limit": 20,
++    }))?;
++    let inspect_root = mount_sse_once_match(
++        &root_server,
++        move |req: &wiremock::Request| body_contains(req, inspect_prompt),
++        sse(vec![
++            ev_response_created("inspect-fable-root-response"),
++            ev_function_call(FABLE_INSPECT_CALL_ID, "inspect_fable", &inspect_args),
++            ev_completed("inspect-fable-root-response"),
++        ]),
++    )
++    .await;
++    let inspect_parent = mount_sse_once_match(
++        &root_server,
++        |req: &wiremock::Request| {
++            body_contains(req, FABLE_INSPECT_CALL_ID)
++                && body_contains(req, "canonical_child_rollout")
++                && body_contains(req, FABLE_PROGRESS)
++                && body_contains(req, "checkpoint-native-progress")
++        },
++        sse(vec![
++            ev_response_created("inspect-fable-parent-response"),
++            ev_assistant_message("inspect-fable-parent-message", "native activity inspected"),
++            ev_completed("inspect-fable-parent-response"),
++        ]),
++    )
++    .await;
++    test.submit_turn(inspect_prompt).await?;
++    assert_eq!(inspect_root.requests().len(), 1);
++    assert_eq!(inspect_parent.requests().len(), 1);
++    wait_for_status(&test, fable_id, AgentStatus::Running).await?;
 +    assert_eq!(
 +        wait_for_completed(&test, fable_id).await?,
 +        Some("fable child finished".to_string())
@@ -7822,7 +8356,7 @@ index 0000000000000000000000000000000000000000..b88b79913ee40b7eecf599c03a833d91
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/mod.rs b/codex-rs/core/tests/suite/mod.rs
-index dd0a17e99197032e5c25f42b4e031604a900ba8a..2370de63f867f9431c43d9f2bdce1ddd5c0db814 100644
+index dd0a17e99..2370de63f 100644
 --- a/codex-rs/core/tests/suite/mod.rs
 +++ b/codex-rs/core/tests/suite/mod.rs
 @@ -57,6 +57,7 @@ mod exec_policy;
@@ -7834,7 +8368,7 @@ index dd0a17e99197032e5c25f42b4e031604a900ba8a..2370de63f867f9431c43d9f2bdce1ddd
  #[cfg(not(target_os = "windows"))]
  mod guardian_review;
 diff --git a/codex-rs/sandboxing/src/seatbelt.rs b/codex-rs/sandboxing/src/seatbelt.rs
-index f53569de071d5e7cdc39beea77ebe02f64346de6..562f43f2eec8cc562c9ccf46309fe3740bba0ee5 100644
+index f53569de0..562f43f2e 100644
 --- a/codex-rs/sandboxing/src/seatbelt.rs
 +++ b/codex-rs/sandboxing/src/seatbelt.rs
 @@ -22,6 +22,62 @@ const MACOS_SEATBELT_BASE_POLICY: &str = include_str!("seatbelt_base_policy.sbpl
@@ -7913,7 +8447,7 @@ index f53569de071d5e7cdc39beea77ebe02f64346de6..562f43f2eec8cc562c9ccf46309fe374
  
      let full_policy = policy_sections.join("\n");
 diff --git a/codex-rs/sandboxing/src/seatbelt_tests.rs b/codex-rs/sandboxing/src/seatbelt_tests.rs
-index 189294345a9b90aa93148acc0d8833c86bb4a5d8..9c53cf39c3c1e5e55efd5c4370d92a381567226d 100644
+index 189294345..9c53cf39c 100644
 --- a/codex-rs/sandboxing/src/seatbelt_tests.rs
 +++ b/codex-rs/sandboxing/src/seatbelt_tests.rs
 @@ -260,6 +260,74 @@ fn explicit_unreadable_paths_are_excluded_from_full_disk_read_and_write_access()

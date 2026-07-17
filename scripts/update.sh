@@ -118,6 +118,13 @@ job_is_loaded() {
     fi
 }
 
+job_is_disabled() {
+    "$launchctl" print-disabled "gui/$uid" 2>/dev/null | /usr/bin/awk -v key="\"$1\"" '
+        $1 == key && $2 == "=>" && $3 == "disabled" { found = 1 }
+        END { exit !found }
+    '
+}
+
 stop_job_if_loaded() {
     label=$1
     if ! "$launchctl" print "gui/$uid/$label" >/dev/null 2>&1; then return 0; fi
@@ -136,6 +143,16 @@ restore_job() {
     if [ "$was_loaded" -eq 0 ]; then return 0; fi
     if [ ! -f "$plist" ]; then return 1; fi
     bootstrap_job "gui/$uid" "$plist"
+}
+
+restore_job_disabled_state() {
+    label=$1
+    was_disabled=$2
+    if [ "$was_disabled" -eq 1 ]; then
+        "$launchctl" disable "gui/$uid/$label" >/dev/null
+    else
+        "$launchctl" enable "gui/$uid/$label" >/dev/null
+    fi
 }
 
 restore_env() {
@@ -166,6 +183,7 @@ rollback_live_state() {
     rollback_attempt "restore highest release serial" restore_item "$state/highest-release-serial" highest-release-serial
     rollback_attempt "restore highest release manifest hash" restore_item "$state/highest-release-manifest-sha256" highest-release-manifest-sha256
     rollback_attempt "restore current release pointer" restore_item "$current" current
+    rollback_attempt "restore supervisor launchd disabled state" restore_job_disabled_state "$supervisor_label" "$supervisor_was_disabled"
     rollback_attempt "restore provider LaunchAgent" restore_job "$provider_was_loaded" "$provider_plist"
     rollback_attempt "restore runtime LaunchAgent" restore_job "$runtime_was_loaded" "$runtime_plist"
     rollback_attempt "restore supervisor LaunchAgent" restore_job "$supervisor_was_loaded" "$supervisor_plist"
@@ -322,6 +340,8 @@ provider_root="$codex_home/fable-native-provider"
 provider_was_loaded=$(job_is_loaded "$provider_label")
 runtime_was_loaded=$(job_is_loaded "$runtime_label")
 supervisor_was_loaded=$(job_is_loaded "$supervisor_label")
+supervisor_was_disabled=0
+if job_is_disabled "$supervisor_label"; then supervisor_was_disabled=1; fi
 previous_cli=
 previous_cli_set=0
 if previous_cli=$("$launchctl" getenv CODEX_CLI_PATH 2>/dev/null); then previous_cli_set=1; fi
@@ -385,6 +405,7 @@ rendered="$state/supervisor.plist.new.$$"
 /bin/mv -f "$rendered" "$supervisor_plist"
 rendered=
 /bin/rm -f "$state/status.json"
+"$launchctl" enable "gui/$uid/$supervisor_label" >/dev/null
 bootstrap_job "gui/$uid" "$supervisor_plist"
 
 health=${FABLE_UPDATE_HEALTH_COMMAND:-"$release_dir/scripts/verify.sh"}

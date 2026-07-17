@@ -12,8 +12,9 @@ Record and independently verify:
 - exact public upstream tag and peeled commit;
 - patch SHA-256 and a clean apply;
 - patched runtime SHA-256 and native-Fable attestation;
-- Claude version, bundle identifier, Team ID, and first-party Max authentication; and
-- focused and broad test results, including stock multi-agent behavior.
+- Claude version, bundle identifier, Team ID, and first-party Max authentication;
+- focused and broad test results, including stock multi-agent behavior; and
+- a completed [`NATIVE-V2-TRANSCRIPT-PARITY-PROOF.md`](NATIVE-V2-TRANSCRIPT-PARITY-PROOF.md) showing pre-completion canonical child activity in both Desktop and parent inspection.
 
 Never patch `/Applications/ChatGPT.app`. Never publish a compatibility release by carrying an old patch across a new upstream version without review.
 
@@ -42,7 +43,7 @@ node scripts/render-compatibility-manifest.mjs \
   release/compatibility-manifest.json \
   dist/codex-fable-runtime-0.145.0-alpha.18 \
   patches/codex-0.145.0-alpha.18-native-fable.patch \
-  2 2026-07-17T00:00:00Z 2026-10-17T00:00:00Z \
+  4 2026-07-17T17:47:56Z 2026-10-15T17:47:56Z \
   26.715.21425 5488 \
   a2bc3f63b0d7ce5c065ae070e16d964fa71192bf6ceb8da82d2315227d55a6bf
 ```
@@ -89,7 +90,7 @@ node scripts/compatibility-manifest.mjs verify \
 node --test tests/*.test.mjs
 ```
 
-Run shell/Node syntax, plist lint, YAML parse, patch apply, Rust, stock config preservation, installer rollback, and live activation/fallback/reactivation proof. For a binary release, publish the manifest and detached signature with the complete kit. Never commit a built runtime to Git; attach it only inside a binary kit that passes the preceding redistribution and publication gates.
+Run shell/Node syntax, plist lint, YAML parse, patch apply, Rust, stock config preservation, installer rollback, live activation/fallback/reactivation proof, and the native V2 transcript parity proof. That live proof must show locally synthesized checkpoint notifications as parent `input_text` rather than `encrypted_content`, continued parent turns after the checkpoint, a running and expanded child transcript in Desktop, and an ordinary V2 encrypted-message control. Preserve the exact artifact hash, parent/child IDs, canonical rollout path, timestamps, and UI evidence in `docs/NATIVE-V2-TRANSCRIPT-PARITY-PROOF.md`. For a binary release, publish the manifest and detached signature with the complete kit. Never commit a built runtime to Git; attach it only inside a binary kit that passes the preceding redistribution and publication gates.
 
 `--source-root` verifies source bytes while allowing normal checkout modes such as `0644` and `0755`; the packager normalizes those files to the signed immutable `0444` and `0555` modes. For a binary kit, repeat manifest verification from the extracted final archive with `--release-root`, verify its published archive SHA-256, confirm `LICENSE`, `NOTICE`, `THIRD-PARTY-INVENTORY.md`, and referenced license texts are present, and perform the supported initial install through `scripts/update.sh`. Do not direct recipients to `scripts/install.sh`; that is the non-supervised local development path and does not install the persistent supervisor.
 

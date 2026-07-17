@@ -30,12 +30,12 @@ export const stalledAfterMs = 120_000;
 export const activeLifecycleStatuses = new Set(["authenticating", "launching", "reasoning", "waiting_on_tool"]);
 export const terminalLifecycleStatuses = new Set([
   "blocked", "tool_failed", "completed", "interrupted", "rate_limited", "context_exhausted", "auth_failed",
-  "model_drift", "compatibility_mismatch", "continuity_lost", "provider_timeout", "provider_failed",
+  "model_drift", "compatibility_mismatch", "continuity_lost", "protocol_violation", "provider_timeout", "provider_failed",
 ]);
 export const documentedLifecycleStatuses = new Set([
   "pending_init", "authenticating", "launching", "reasoning", "waiting_on_tool", "stalled", "blocked",
   "tool_failed", "completed", "interrupted", "rate_limited", "context_exhausted", "auth_failed", "model_drift",
-  "compatibility_mismatch", "continuity_lost", "provider_timeout", "provider_failed",
+  "compatibility_mismatch", "continuity_lost", "protocol_violation", "provider_timeout", "provider_failed",
 ]);
 
 export class ControlError extends Error {
@@ -496,6 +496,12 @@ export class ContinuityLostError extends ProviderError {
 export class ProviderTimeoutError extends ProviderError {
   constructor(message) {
     super(message, { code: "provider_timeout", status: 504, retryable: true });
+  }
+}
+
+export class ProtocolViolationError extends ProviderError {
+  constructor(message) {
+    super(message, { code: "protocol_violation", status: 502, retryable: true });
   }
 }
 

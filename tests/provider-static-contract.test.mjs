@@ -57,3 +57,11 @@ test("installer stages and attests every provider runtime file", () => {
   assert.match(installer, /record_asset "\$stage_provider\/provider\/\$provider_file" "\$provider_mode"/);
   assert.match(installer, /record_asset "\$stage_provider\/bin\/activate-runtime-env\.sh" 0755/);
 });
+
+test("locally synthesized Fable parent notifications remain plaintext", () => {
+  const patch = fs.readFileSync("patches/codex-0.145.0-alpha.18-native-fable.patch", "utf8");
+  const notifyParent = patch.match(/\+async fn notify_parent\([\s\S]*?(?=\n\+async fn fable_target\()/)?.[0];
+  assert.ok(notifyParent, "notify_parent patch block is present");
+  assert.match(notifyParent, /CommunicationProtection::Plaintext/);
+  assert.doesNotMatch(notifyParent, /CommunicationProtection::Encrypted/);
+});

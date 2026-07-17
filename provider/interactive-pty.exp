@@ -43,7 +43,26 @@ if {[info exists env(FABLE_PROMPT_FILE)] && $env(FABLE_PROMPT_FILE) ne ""} {
       exit 70
     }
   }
-  send -- "$prompt\r"
+  send -- "\033\[200~"
+  send -- "$prompt"
+  send -- "\033\[201~"
+  if {[string length $prompt] >= 200} {
+    set timeout 30
+    expect {
+      -re {\[Pasted text #[0-9]+[^\]]*\]} {}
+      eof {
+        puts stderr "Claude exited before the pasted prompt became ready"
+        catch wait result
+        exit 1
+      }
+      timeout {
+        puts stderr "Timed out waiting for Claude to render the pasted prompt"
+        exit 70
+      }
+    }
+  }
+  after 250
+  send -- "\r"
   set timeout -1
 }
 
